@@ -10,7 +10,7 @@ function wp_safe_remote_request($url,$args){$GLOBALS['requests'][]=[$url,$args];
 function wp_remote_retrieve_response_code($r){return $r['code'];}
 function wp_remote_retrieve_body($r){return $r['body']??'';}
 function wp_remote_retrieve_header($r,$key){return $r['headers'][$key]??'';}
-require __DIR__.'/../includes/core.php'; require __DIR__.'/../includes/api.php';
+require __DIR__.'/../includes/core.php'; require __DIR__.'/../includes/api.php'; require __DIR__.'/../includes/meta-connect.php';
 $checks=0;
 function verify($test,$message){global $checks; if(!$test){fwrite(STDERR,"FAIL: $message\n");exit(1);} $checks++;echo "PASS: $message\n";}
 verify(ocsp_lang('fb')==='uk'&&ocsp_lang('ig')==='uk'&&ocsp_lang('li')==='en','Network language rules');
@@ -26,12 +26,12 @@ verify(str_contains(ocsp_caption($p,'li'),$p['url']),'LinkedIn contains URL');
 verify(ocsp_job_key('blog',1,'fb','a','')!==ocsp_job_key('blog',1,'ig','a',''),'Network deduplication keys');
 verify(ocsp_job_key('service',1,'fb','a','x')!==ocsp_job_key('service',1,'fb','a','y'),'Recurring service cycles');
 $s=ocsp_defaults();$s['fb_id']='123';$s['fb_token']='test';$s['li_id']='urn:li:person:abc';$s['li_token']='test';
-$GLOBALS['requests']=[];$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"123_456"}']];
+$GLOBALS['requests']=[];$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"123","name":"Company","category":"Business"}'],['code'=>200,'body'=>'{"id":"123_456"}']];
 verify(ocsp_publish('fb',$p,$s)==='123_456','Facebook feed response');
-verify(str_ends_with($GLOBALS['requests'][0][0],'/123/feed'),'Facebook feed endpoint');
+verify(str_ends_with($GLOBALS['requests'][1][0],'/123/feed'),'Facebook feed endpoint');
 $GLOBALS['responses']=[['code'=>201,'headers'=>['x-restli-id'=>'urn:li:share:123']]];
 verify(ocsp_publish('li',$p,$s)==='urn:li:share:123','LinkedIn article post response');
-$body=json_decode($GLOBALS['requests'][1][1]['body'],true);
+$body=json_decode($GLOBALS['requests'][2][1]['body'],true);
 verify($body['content']['article']['source']===$p['url']&&$body['author']===$s['li_id'],'LinkedIn article author and URL');
 $GLOBALS['responses']=[new WP_Error('timeout','private details')];
 $r=ocsp_request('https://example.org','test','POST',[],[],true);
@@ -47,4 +47,29 @@ verify(ocsp_next_due('service',173800,2000)===173800,'Service deadline persists'
 $s['fb_id']='111'; $key=ocsp_due_key('fb',$s); $s['fb_id']='222';
 verify($key!==ocsp_due_key('fb',$s),'New account has independent deadline');
 verify(ocsp_schedules([])['ocsp_minute']['interval']===60,'Minute scheduler heartbeat');
+verify(ocsp_meta_scopes(false)===['pages_show_list','pages_read_engagement','pages_manage_posts'],'Facebook OAuth only current Page scopes');
+verify(in_array('instagram_content_publish',ocsp_meta_scopes(true),true)&&!in_array('manage_pages',ocsp_meta_scopes(true),true),'Instagram scopes and no obsolete permission');
+verify(ocsp_meta_selector('https://www.facebook.com/biidsiteua/')==='biidsiteua'&&ocsp_meta_selector('https://evil.example/page')==='','Only exact Facebook page selector accepted');
+verify(ocsp_meta_page_matches(['id'=>'123','username'=>'BiiDSiteUA'],'biidsiteua')&&!ocsp_meta_page_matches(['id'=>'124','username'=>'other'],'biidsiteua'),'Exact page match');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"999","name":"Personal"}']];
+verify(is_wp_error(ocsp_publish('fb',$p,$s)),'Personal or mismatched identity blocked before publish');
+$GLOBALS['responses']=[['code'=>401,'body'=>'{"error":{"code":190,"error_subcode":463}}']];
+$r=ocsp_request('https://example.org','test');
+verify(str_contains($r->get_error_message(),'subcode 463')&&!str_contains($r->get_error_message(),'test'),'Meta error diagnostics without token');
+$perms=[];foreach(ocsp_meta_scopes(true) as $permission) $perms[]=['permission'=>$permission,'status'=>'granted'];
+$GLOBALS['responses']=[
+ ['code'=>200,'body'=>json_encode(['data'=>$perms])],
+ ['code'=>200,'body'=>'{"data":[{"id":"999","username":"other","access_token":"other-secret"}],"paging":{"next":"https://untrusted.example/","cursors":{"after":"cursor1"}}}'],
+ ['code'=>200,'body'=>'{"data":[{"id":"123","username":"biidsiteua","name":"OrbiCode","access_token":"page-secret"}]}'],
+ ['code'=>200,'body'=>'{"id":"123","name":"OrbiCode","category":"Business"}'],
+ ['code'=>200,'body'=>'{"instagram_business_account":{"id":"456"}}'],
+ ['code'=>200,'body'=>'{"id":"456","username":"orbicode"}']
+];
+$r=ocsp_meta_resolve($s,'user-secret','biidsiteua',true);
+verify(is_array($r)&&$r['fb_id']==='123'&&$r['fb_token']==='page-secret'&&$r['ig_id']==='456','User token resolves exact Page and linked Instagram');
+verify(str_contains($GLOBALS['requests'][count($GLOBALS['requests'])-4][0],'after=cursor1'),'Pagination uses cursor on fixed Graph host');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}']];
+verify(ocsp_meta_resolve($s,'user-secret','biidsiteua',false)->get_error_code()==='permissions','Missing permissions prevent connection');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}']];
+verify(ocsp_meta_find_page($s,'user-secret','biidsiteua')->get_error_code()==='page','No accessible target cannot silently connect another page');
 echo "$checks checks passed.\n";

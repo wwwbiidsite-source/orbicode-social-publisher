@@ -21,6 +21,21 @@ function ocsp_admin(): void {
     $notice=get_transient('ocsp_notice_'.get_current_user_id()); if($notice!==false) { delete_transient('ocsp_notice_'.get_current_user_id()); echo '<div class="notice notice-info is-dismissible"><p>'.esc_html($notice).'</p></div>'; }
     if (!function_exists('pll_get_post_language')) echo '<div class="notice notice-warning"><p>Активуйте Polylang. Без нього публікація заблокована.</p></div>';
     if ($page==='ocsp-settings') {
+        echo '<h2>Підключення Meta (Facebook / Instagram)</h2><p>Facebook — тільки сторінка компанії. Вкажіть точну сторінку: username, числовий Page ID або URL facebook.com/username. Для OAuth додайте в Meta цей Valid OAuth Redirect URI:</p><p><code>'.esc_html(ocsp_meta_callback_url()).'</code></p>';
+        ocsp_form('meta_oauth',$page);
+        ocsp_field('selector','Сторінка компанії (username / Page ID / URL)',$s['fb_id']);
+        ocsp_field('app_id','Meta App ID');
+        ocsp_field('app_secret','Meta App Secret','','password');
+        ocsp_field('config_id','Configuration ID (для Facebook Login for Business; якщо потрібен)');
+        ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',false);
+        ocsp_button('Підключити через Meta');
+        echo '<h3>Альтернативно: User Access Token</h3><p>Вставте користувацький токен з Graph API Explorer. Плагін сам отримає Page Access Token для обраної сторінки. Не використовуйте застарілі дозволи.</p>';
+        ocsp_form('meta_import',$page);
+        ocsp_field('selector','Сторінка компанії (username / Page ID / URL)',$s['fb_id']);
+        ocsp_field('user_token','Meta User Access Token','','password');
+        ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',false);
+        ocsp_button('Отримати та зберегти Page Token');
+        echo '<hr><h2>Розклад та ручні налаштування</h2>';
         ocsp_form('settings',$page);
         ocsp_check_field('active','Увімкнути автоматичні публікації',!empty($s['active']));
         echo '<p>Перший неопублікований запис буде надіслано на найближчому запуску Cron після збереження підключених акаунтів і ввімкнення автоматизації. Наступні — через 5 годин. Перша послуга — через 48 годин.</p>';
@@ -32,7 +47,7 @@ function ocsp_admin(): void {
         foreach(ocsp_networks() as $n=>$label) {
             echo '<hr><h2>'.esc_html($label).'</h2>';
             ocsp_check_field($n.'_on','Увімкнути',!empty($s[$n.'_on']));
-            ocsp_field($n.'_id',$n==='li'?'Author URN (urn:li:person:… або urn:li:organization:…)':'ID акаунта',$s[$n.'_id']);
+            ocsp_field($n.'_id',$n==='li'?'Author URN (urn:li:person:… або urn:li:organization:…)':($n==='fb'?'Facebook Page ID':'Instagram Business Account ID'),$s[$n.'_id']);
             ocsp_field($n.'_token','Access token (порожнє поле зберігає поточний токен)','','password');
             echo '<p>'.esc_html(ocsp_token($n,$s)!==''?'Токен задано.':'Токен відсутній.').'</p>';
             ocsp_check_field($n.'_clear','Видалити збережений токен',false);
@@ -115,7 +130,11 @@ function ocsp_admin_action(): void {
     $id=absint($_POST['id']??0); $n=sanitize_key($_POST['network']??'');
     $input=static fn($k)=>sanitize_text_field(wp_unslash($_POST[$k]??''));
     $message='Збережено.';
-    if($task==='settings') {
+    if(in_array($task,['meta_oauth','meta_import'],true)) {
+        $s=ocsp_settings(); $selector=ocsp_meta_selector($input('selector')); $instagram=!empty($_POST['include_ig']);
+        $r=$task==='meta_oauth'?ocsp_meta_authorize($s,$input('app_id'),$input('app_secret'),$input('config_id'),$selector,$instagram):ocsp_meta_connect($s,$input('user_token'),$selector,$instagram);
+        $message=is_wp_error($r)?$r->get_error_message():$r;
+    } elseif($task==='settings') {
         $s=ocsp_settings();
         foreach(['active','blog','service','fb_on','ig_on','li_on'] as $key) $s[$key]=empty($_POST[$key])?0:1;
         $s['fallback']=absint($_POST['fallback']??0);

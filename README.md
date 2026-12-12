@@ -1,6 +1,6 @@
 # OrbiCode Social Publisher
 
-Версія **0.1.1** — перша тестова версія. WordPress 6.2+, PHP 8.1+, Polylang, MySQL/MariaDB з GET_LOCK, GD або Imagick. Без ШІ, платних сервісів і сторонніх бібліотек.
+Версія **0.1.2** — тестова версія з майстром підключення Meta. WordPress 6.2+, PHP 8.1+, Polylang, MySQL/MariaDB з GET_LOCK, GD або Imagick. Без ШІ, платних сервісів і сторонніх бібліотек.
 
 ## Що робить
 
@@ -19,13 +19,23 @@
 5. Перевірте підключення Meta; зробіть по одній контрольній ручній публікації в кожній мережі на публічному HTTPS сайті. Ручна публікація реальна навіть при вимкненій автоматизації. Перевірте журнал та самі пости.
 6. Увімкніть потрібні мережі, блог/послуги та автоматизацію. Перший запис для кожного підключеного акаунта публікується на найближчому запуску Cron після ввімкнення автоматизації. Далі — кожні 5 годин від фактичної спроби. Перша послуга — через 48 годин від першого активного запуску Cron, далі — кожні 48 годин. Повторне збереження налаштувань, пауза та реактивація не скидають дедлайни. Пропущені інтервали не накопичуються.
 
+### Підключення Meta через WordPress
+
+1. У Meta for Developers створіть застосунок зі сценаріями Pages API та Instagram API with Facebook Login (за потреби). Налаштуйте Facebook Login / Facebook Login for Business, ролі застосунку та дозволи. Якщо використовується Business Login, створіть Configuration з User Access Token і потрібними дозволами; вкажіть Configuration ID у плагіні.
+2. У Social Publisher → Налаштування скопіюйте показаний Valid OAuth Redirect URI. Для orbicode.org це `https://orbicode.org/wp-admin/admin-post.php?action=ocsp_meta_callback`. Додайте точне значення до налаштувань Meta Login, увімкніть Web OAuth Login і HTTPS.
+3. Введіть App ID, App Secret та точну сторінку компанії (наприклад `biidsiteua` або числовий Page ID), за потреби Configuration ID. Прапорець Instagram вмикайте тільки коли професійний Instagram прив’язаний до цієї сторінки. Натисніть «Підключити через Meta», підтвердьте доступ і поверніться до WordPress. Плагін обміняє код, спробує отримати довгостроковий користувацький токен, знайде точну сторінку в me/accounts та збереже Page Token. App Secret тимчасово зберігається в транзієнті до 10 хвилин для OAuth; не зберігається в основних налаштуваннях.
+4. Альтернатива: згенеруйте User Access Token у Graph API Explorer із pages_show_list, pages_read_engagement, pages_manage_posts; для Instagram додайте instagram_basic, instagram_content_publish. Не використовуйте manage_pages. Вставте токен у форму імпорту разом із точним username/ID. Якщо username не повертається Meta, використайте числовий ID. Імпорт не продовжує термін дії токена.
+5. Перевірте Facebook. Перевірка порівнює власника токена з Page ID та типом сторінки; перед кожним Facebook-постом повторюється ця перевірка. Права запису підтверджуються лише реальною публікацією. Автоматизація за замовчуванням вимкнена, але якщо її вже ввімкнено, підключення запускає поточний розклад. Невдалі попередні завдання повторіть у журналі.
+
+Meta може вимагати App Review, правильну конфігурацію Business Login, доступ до сторінки або додаткові дозволи залежно від бізнес-портфоліо. Плагін не може обійти ці вимоги. Якщо Meta відхиляє OAuth, використайте імпорт правильного User Token. При перевипуску токена збережена історія для того самого Page ID не скидається.
+
 ### API
 
 **Facebook**: [Meta for Developers](https://developers.facebook.com/). Створіть застосунок, отримайте Page Access Token для своєї сторінки та Page ID. Для публікації потрібні дозволи на керування публікаціями сторінки (зокрема `pages_manage_posts`, `pages_read_engagement`; `pages_show_list` для отримання списку сторінок). Перевірте рівень доступу застосунку. Особисті Facebook-профілі не підтримуються.
 
 **Instagram**: професійний Business/Creator акаунт, прив'язаний до Facebook Page, Instagram API with Facebook Login. ID професійного Instagram-акаунта та токен з `instagram_basic`, `instagram_content_publish` та необхідними Page-дозволами. Використовується `graph.facebook.com`, не Instagram Login API. Зображення конвертується в квадратний JPEG у `uploads/ocsp-media/`, доступний без авторизації за публічним HTTPS URL. Оригінал не змінюється. Якщо немає зображення або резервного зображення, Instagram не публікує. Facebook може опублікувати посилання без зображення.
 
-**LinkedIn**: [LinkedIn Developers](https://www.linkedin.com/developers/). Для особистого профілю потрібен `w_member_social`, для сторінки компанії — `w_organization_social`, доступ Community Management API та відповідна роль адміністратора. Вкажіть Author URN (`urn:li:person:...` чи `urn:li:organization:...`) і Bearer access token. Використовуються Posts API та Images API для обкладинки. Перевірка права на запис потребує тестової публікації. Токени отримуються та поновлюються вручну через офіційні developer-процеси; автоматичний OAuth/refresh не реалізований. Версії Meta та LinkedIn API редагуються в налаштуваннях при їх зміні.
+**LinkedIn**: [LinkedIn Developers](https://www.linkedin.com/developers/). Для особистого профілю потрібен `w_member_social`, для сторінки компанії — `w_organization_social`, доступ Community Management API та відповідна роль адміністратора. Вкажіть Author URN (`urn:li:person:...` чи `urn:li:organization:...`) і Bearer access token. Використовуються Posts API та Images API для обкладинки. Перевірка права на запис потребує тестової публікації. Токени отримуються та поновлюються вручну через офіційні developer-процеси; для LinkedIn автоматичний OAuth/refresh не реалізований. Версії Meta та LinkedIn API редагуються в налаштуваннях при їх зміні.
 
 Документація: [Facebook Page Photos](https://developers.facebook.com/docs/graph-api/reference/page/photos/), [Instagram Publishing](https://developers.facebook.com/docs/instagram-platform/content-publishing/), [LinkedIn Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api), [LinkedIn Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api).
 
@@ -76,4 +86,4 @@ GitHub Actions запустить перевірки і створить рел�
 
 ## Перевірки та обмеження версії
 
-`php tests/smoke.php` — автономні тести правил і змодельованих HTTP-відповідей, без реального API. `php -l` — синтаксис усіх PHP-файлів. Потрібні реальні інтеграційні тести у WordPress, перевірка прав Meta/LinkedIn та Cron. GitHub Actions і оновлення через реліз ще не запускались. При перерваному PHP-процесі перевірте записи зі статусом «Надсилання»; подальші мережі циклу можуть потребувати ручного запуску. Локальний MySQL GET_LOCK може бути недоступним у деяких керованих хостингів. Версія не має вбудованої генерації контенту, OAuth-майстра, автоматичного поновлення токенів, календаря чи аналітики.
+`php tests/smoke.php` — автономні тести правил і змодельованих HTTP-відповідей, без реального API. `php -l` — синтаксис усіх PHP-файлів. Потрібні реальні інтеграційні тести у WordPress, перевірка прав Meta/LinkedIn та Cron. Перевіряйте результат GitHub Actions перед встановленням релізу. При перерваному PHP-процесі перевірте записи зі статусом «Надсилання»; подальші мережі циклу можуть потребувати ручного запуску. Локальний MySQL GET_LOCK може бути недоступним у деяких керованих хостингів. Версія не має вбудованої генерації контенту, автоматичного поновлення токенів, календаря чи аналітики.

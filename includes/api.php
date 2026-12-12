@@ -10,7 +10,9 @@ function ocsp_request(string $url,string $token,string $method='GET',$body=null,
     $json=json_decode(wp_remote_retrieve_body($r),true);
     if ($code<200 || $code>=300 || !empty($json['error'])) {
         $sub=absint($json['error']['code']??0);
-        $msg='API HTTP '.$code.($sub?' / code '.$sub:'').'. Перевірте токен, дозволи та параметри.';
+        $subcode=absint($json['error']['error_subcode']??0);
+        $msg='API HTTP '.$code.($sub?' / code '.$sub:'').($subcode?' / subcode '.$subcode:'').'. ';
+        $msg.=$sub===190?'Недійсний або прострочений токен Meta. Підключіть сторінку заново.':'Перевірте токен, дозволи та параметри.';
         if ($publishes && ($code>=500 || $code===408 || ($code>=200&&$code<300))) return new WP_Error('uncertain',$msg.' Перевірте соцмережу перед повтором.');
         return new WP_Error('api',$msg);
     }
@@ -47,7 +49,8 @@ function ocsp_image(int $id) {
 function ocsp_publish(string $n,array $p,array $s) {
     $token=ocsp_token($n,$s); $id=$s[$n.'_id']; $caption=ocsp_caption($p,$n);
     if ($n==='fb') {
-        if (!ctype_digit($id)) return new WP_Error('id','Некоректний Facebook Page ID.');
+        $identity=ocsp_meta_page_identity($s,$token,$id);
+        if(is_wp_error($identity)) return $identity;
         if ($p['image']) { $img=ocsp_image($p['image']); if(is_wp_error($img)) return $img;
             $r=ocsp_graph($s,$id.'/photos',$token,'POST',['url'=>$img['url'],'caption'=>$caption,'published'=>'true'],true);
         } else $r=ocsp_graph($s,$id.'/feed',$token,'POST',['message'=>$caption,'link'=>$p['url']],true);
@@ -100,6 +103,10 @@ function ocsp_check(string $n,array $s) {
     if($n==='li') {
         if(!preg_match('/^urn:li:(person|organization):[A-Za-z0-9_-]+$/D',$id)) return new WP_Error('id','Некоректний URN.');
         return new WP_Error('check','LinkedIn: дозвіл запису перевіряється реальною ручною публікацією.');
+    }
+    if($n==='fb') {
+        $r=ocsp_meta_page_identity($s,$token,$id);
+        return is_wp_error($r)?$r:'Facebook-сторінку підтверджено: '.($r['name']??$id).'. Дозвіл публікації потребує ручного тесту.';
     }
     if(!ctype_digit($id)) return new WP_Error('id','Некоректний ID.');
     $r=ocsp_graph($s,$id.'?fields=id',$token);
