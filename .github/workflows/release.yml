@@ -1,0 +1,37 @@
+name: Test and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+      - run: find . -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: php tests/smoke.php
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package
+        run: |
+          VERSION=$(sed -n 's/^ \* Version: //p' orbicode-social-publisher.php)
+          test "v$VERSION" = "$GITHUB_REF_NAME"
+          mkdir -p dist/orbicode-social-publisher
+          cp -r includes orbicode-social-publisher.php README.md LICENSE CHANGELOG.md dist/orbicode-social-publisher/
+          cd dist && zip -r orbicode-social-publisher.zip orbicode-social-publisher
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/orbicode-social-publisher.zip --verify-tag --generate-notes

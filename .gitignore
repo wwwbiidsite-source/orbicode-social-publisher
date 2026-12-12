@@ -1,0 +1,6 @@
+.env
+.env.*
+wp-config.php
+*.sql
+*.zip
+/dist/
