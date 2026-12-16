@@ -1,7 +1,7 @@
 name: Test and release
 on:
   push:
-    branches: [main]
+    branches: [main, 'publisher-*']
     tags: ['v*']
   pull_request:
 permissions:
