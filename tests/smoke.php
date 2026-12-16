@@ -95,4 +95,13 @@ $GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"111312870699462","username":
 verify(is_wp_error(ocsp_ig_identity($s,'fixture','456')),'Reject wrong Instagram');
 $GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[{"id":"123","access_token":"private"}]}']];
 verify(!isset(ocsp_meta_find_page($s,'fixture','orbicodeorg',true)[0]['access_token']),'Page picker never includes credentials');
+verify(!ocsp_uk_copy('English headline','Короткий опис') && !ocsp_uk_copy('Заголовок','English text') && ocsp_uk_copy('Як підготувати сайт','Читайте статтю'),'Both fields need Ukrainian copy');
+define('OCSP_FILE','plugin.php');
+define('OCSP_VERSION','0.2.0');
+function plugin_basename($file){return $file;}
+function get_transient($name){return $GLOBALS['release'];}
+$release=['tag_name'=>'v0.2.1','assets'=>[['name'=>'orbicode-social-publisher.zip','browser_download_url'=>'https://github.com/wwwbiidsite-source/orbicode-social-publisher/releases/download/v0.2.1/orbicode-social-publisher.zip']]];
+verify(ocsp_update(false,['UpdateURI'=>'repo'],OCSP_FILE)['version']==='0.2.1','Stable GitHub release offered');
+$release['assets'][0]['browser_download_url']='https://example.org/package.zip';
+verify(ocsp_update(false,['UpdateURI'=>'repo'],OCSP_FILE)===false,'Untrusted package rejected');
 echo "$checks checks passed.\n";

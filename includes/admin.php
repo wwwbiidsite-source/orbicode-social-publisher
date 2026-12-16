@@ -17,7 +17,20 @@ function ocsp_check_field(string $name,string $label,bool $checked): void { prin
 function ocsp_admin(): void {
     if (!current_user_can('manage_options')) return;
     global $wpdb; $s=ocsp_settings(); $table=ocsp_table(); $page=sanitize_key($_GET['page']??'ocsp');
-    echo '<div class="wrap" style="overflow-wrap:anywhere;overflow-x:auto"><h1>OrbiCode Social Publisher</h1><p>Facebook / Instagram — українська · LinkedIn — English</p>';
+    echo '<style>
+    .ocsp-admin {overflow-wrap:anywhere}
+    .ocsp-admin :is(input,select,textarea,.button,code){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+    .ocsp-admin .button{height:auto;line-height:1.5;padding:6px 10px}
+    @media(max-width:600px){
+        .ocsp-admin .widefat,.ocsp-admin tbody,.ocsp-admin tr,.ocsp-admin td{display:block;width:auto}
+        .ocsp-admin thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+        .ocsp-admin tr{padding:8px;border-bottom:1px solid #ddd}
+        .ocsp-admin td{padding:4px}
+        .ocsp-admin .button{min-height:44px;margin:3px 0}
+        .ocsp-admin input.regular-text{width:100%}
+    }
+    </style>';
+    echo '<div class="wrap ocsp-admin"><h1>OrbiCode Social Publisher</h1><p>Facebook / Instagram — українська · LinkedIn — English</p>';
     $notice=get_transient('ocsp_notice_'.get_current_user_id()); if($notice!==false) { delete_transient('ocsp_notice_'.get_current_user_id()); echo '<div class="notice notice-info is-dismissible"><p>'.esc_html($notice).'</p></div>'; }
     if (!function_exists('pll_get_post_language')) echo '<div class="notice notice-warning"><p>Активуйте Polylang. Без нього публікація заблокована.</p></div>';
     if (in_array($page,['ocsp-settings','ocsp'],true)) {
@@ -27,6 +40,8 @@ function ocsp_admin(): void {
         if (($s['meta_expiry']??PHP_INT_MAX)<time()+7*DAY_IN_SECONDS && !empty($s['meta_expiry']) || get_option('ocsp_invalid_fb') || get_option('ocsp_invalid_ig')) echo '<p><strong>Підключіть Meta повторно.</strong></p>';
     }
     if ($page==='ocsp-settings') {
+        ocsp_form('release_check',$page);
+        ocsp_button('Перевірити реліз GitHub');
         $choice=get_transient('ocsp_pages_'.get_current_user_id());
         if ($choice) {
             ocsp_form('choose_page',$page);
@@ -77,6 +92,12 @@ function ocsp_admin(): void {
             ocsp_button('Додати відсутні послуги OrbiCode');
             ocsp_form('preflight',$page);
             ocsp_button('Перевірити матеріали без публікації');
+        }
+        $preview=get_transient('ocsp_previews_'.get_current_user_id());
+        if ($preview) {
+            echo '<details><summary>Підготовлені зображення</summary><ul>';
+            foreach ($preview as $source=>$url) echo '<li><a href="'.esc_url($url).'">'.esc_html(get_the_title($source)).'</a></li>';
+            echo '</ul></details>';
         }
         $services=ocsp_services(); $edit=absint($_GET['edit']??0); $data=$services[$edit]??[];
         echo '<h2>Послуги</h2><table class="widefat striped"><thead><tr><th>Послуга</th><th>Активна</th><th>Дії</th></tr></thead><tbody>';
@@ -129,7 +150,11 @@ function ocsp_admin(): void {
         echo '</tbody></table><p>'.wp_kses_post(paginate_links(['base'=>admin_url('admin.php?page=ocsp-log&paged=%#%'),'total'=>max(1,(int)ceil($total/50)),'current'=>$paged])).'</p>';
     } else {
         echo '<h2>'.(!empty($s['active'])?'Автоматизація увімкнена':'Автоматизація призупинена').'</h2>';
-        foreach(ocsp_networks() as $n=>$label) echo '<p><strong>'.esc_html($label).'</strong> — '.(ocsp_ready($n,$s)?'налаштовано (доступ не підтверджено)':'вимкнено або не налаштовано').'</p>';
+        foreach(ocsp_networks() as $n=>$label) {
+            $status=ocsp_ready($n,$s)?(!empty($s[$n.'_name'])?'підключено':'налаштовано (доступ не підтверджено)'):'вимкнено або не налаштовано';
+            if (get_option('ocsp_invalid_'.$n)) $status='токен недійсний';
+            echo '<p><strong>'.esc_html($label).'</strong> — '.esc_html($status).'</p>';
+        }
         foreach(ocsp_networks() as $n=>$label) if(ocsp_ready($n,$s)) {
             $next=(int)get_option(ocsp_due_key($n,$s),0);
             echo '<p>Блог — '.esc_html($label).': '.esc_html(empty($s['active'])||empty($s['blog'])?'пауза':($next>time()?wp_date('d.m.Y H:i',$next):'найближчий запуск Cron')).'</p>';
@@ -162,7 +187,18 @@ function ocsp_admin_action(): void {
     $id=absint($_POST['id']??0); $n=sanitize_key($_POST['network']??'');
     $input=static fn($k)=>sanitize_text_field(wp_unslash($_POST[$k]??''));
     $message='Збережено.';
-    if ($task==='choose_page') {
+    if ($task==='release_check') {
+        delete_transient('ocsp_github_release');
+        $repo='https://github.com/wwwbiidsite-source/orbicode-social-publisher';
+        $update=ocsp_update(false,['UpdateURI'=>$repo],plugin_basename(OCSP_FILE));
+        $release=get_transient('ocsp_github_release');
+        $message='GitHub: '.sanitize_text_field($release['tag_name']??'реліз недоступний').' · встановлено '.OCSP_VERSION;
+        if ($update) {
+            delete_site_transient('update_plugins');
+            wp_update_plugins();
+            $message.=' · перевірте список плагінів.';
+        }
+    } elseif ($task==='choose_page') {
         $r=ocsp_choose_page($input('page_id'));
         $message=is_wp_error($r)?$r->get_error_message():$r;
     } elseif(in_array($task,['meta_oauth','meta_import'],true)) {
@@ -203,13 +239,15 @@ function ocsp_admin_action(): void {
         $s=ocsp_settings();
         $sources=array_keys(array_filter(ocsp_services(),static fn($v)=>!empty($v['enabled'])));
         $sources[]=ocsp_next_blog('fb',$s);
-        $issues=[];
+        $issues=[]; $preview=[];
         foreach ($sources as $index=>$source) {
             $kind=$index===array_key_last($sources)?'blog':'service';
             $payload=ocsp_payload($kind,$source,'ig',$s);
             $media=is_wp_error($payload)?$payload:ocsp_image($payload['image']);
+            if (!is_wp_error($media)) $preview[$source]=$media['url'];
             if (is_wp_error($media)) $issues[]='#'.$source.' '.$media->get_error_message();
         }
+        set_transient('ocsp_previews_'.get_current_user_id(),$preview,600);
         $message=$issues?implode(' · ',$issues):'Тексти й JPEG підготовлено: '.count($sources).'. Без надсилання до Meta.';
     } elseif($task==='save_service') {
         $p=get_post($id);

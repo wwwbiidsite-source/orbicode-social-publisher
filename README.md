@@ -1,6 +1,6 @@
 # OrbiCode Social Publisher
 
-Версія 0.2.0. WordPress 6.2+, PHP 8.1+, OpenSSL, GD або Imagick, Polylang, MySQL/MariaDB з GET_LOCK. Плагін призначений для orbicode.org.
+Версія 0.2.1. WordPress 6.2+, PHP 8.1+, OpenSSL, GD або Imagick, Polylang, MySQL/MariaDB з GET_LOCK. Плагін призначений для orbicode.org.
 
 ## Підключення
 

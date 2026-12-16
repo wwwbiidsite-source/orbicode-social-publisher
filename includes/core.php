@@ -156,6 +156,12 @@ function ocsp_caption(array $p,string $n): string {
     preg_match_all('/./us',$tail,$m); $budget=max(0,$limit-count($m[0]??[]));
     return ocsp_cut($p['title']."\n\n".$p['description'],$budget).$tail;
 }
+function ocsp_uk_copy(string $title,string $text): bool {
+    foreach ([$title,$text] as $value) {
+        if (!preg_match('/[а-яіїєґ]/iu',$value) || preg_match('/[ёыэъ]/iu',$value)) return false;
+    }
+    return true;
+}
 function ocsp_payload(string $kind,int $source,string $n,array $s) {
     $id=$source; $service=[]; $lang=ocsp_lang($n);
     if ($kind==='service') {
@@ -181,7 +187,7 @@ function ocsp_payload(string $kind,int $source,string $n,array $s) {
     }
     $url=add_query_arg(['utm_source'=>['fb'=>'facebook','ig'=>'instagram','li'=>'linkedin'][$n],'utm_medium'=>'social','utm_campaign'=>$kind==='blog'?'blog':'services'],get_permalink($id));
     if ($n==='ig') $url=get_permalink($id);
-    if ($n!=='li' && !preg_match('/[а-яіїєґ]/iu',ocsp_text(get_the_title($id)).' '.$description)) return new WP_Error('language','Перевірте українську версію матеріалу.');
+    if ($n!=='li' && !ocsp_uk_copy(ocsp_text(get_the_title($id)),$description)) return new WP_Error('language','Перевірте українську версію матеріалу.');
     return ['title'=>ocsp_text(get_the_title($id)),'description'=>$description,'tags'=>$tags,'url'=>$url,'image'=>$image ?: (int)$s['fallback']];
 }
 function ocsp_job_key(string $kind,int $source,string $n,string $target,string $cycle): string { return hash('sha256',implode('|',[$kind,$source,$n,$target,$cycle])); }
@@ -277,7 +283,7 @@ function ocsp_update($update,array $data,string $file) {
     if ($release===false) {
         $r=wp_safe_remote_get('https://api.github.com/repos/wwwbiidsite-source/orbicode-social-publisher/releases/latest',['timeout'=>8,'headers'=>['Accept'=>'application/vnd.github+json']]);
         $release=(!is_wp_error($r)&&wp_remote_retrieve_response_code($r)===200)?json_decode(wp_remote_retrieve_body($r),true):[];
-        set_transient('ocsp_github_release',$release?:[],6*HOUR_IN_SECONDS);
+        set_transient('ocsp_github_release',$release?:[],$release?6*HOUR_IN_SECONDS:300);
     }
     $version=ltrim((string)($release['tag_name']??''),'v');
     if (!preg_match('/^\d+\.\d+\.\d+$/D',$version) || !version_compare($version,OCSP_VERSION,'>') || !empty($release['prerelease'])) return $update;
