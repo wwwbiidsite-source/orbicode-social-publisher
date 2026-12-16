@@ -37,6 +37,17 @@ function ocsp_meta_find_page(array $s,string $token,string $selector,bool $list=
         if($after===''||isset($seen[$after])) break;
         $seen[$after]=true;
     }
+    // A portfolio-assigned Page can be absent from /me/accounts even with granular grants.
+    $company='111312870699462';
+    if (in_array($selector,['orbicodeorg',$company],true) && !in_array($company,array_column($pages,'id'),true)) {
+        $direct=ocsp_graph($s,$company.'?fields=id,name,username,access_token',$token);
+        if (is_wp_error($direct)) return $direct;
+        $item=$direct['data'];
+        if ((string)($item['id']??'')===$company && strtolower($item['username']??'')==='orbicodeorg' && !empty($item['access_token'])) {
+            if (!$list) return $item;
+            $pages[]=['id'=>$company,'name'=>(string)($item['name']??''),'username'=>'orbicodeorg'];
+        }
+    }
     if ($list) return $pages;
     return new WP_Error('page','Сторінку не знайдено серед доступних. Перевірте username/ID, pages_show_list і чи надано доступ саме до цієї сторінки. Якщо username не повертається Meta, використайте числовий Page ID.');
 }

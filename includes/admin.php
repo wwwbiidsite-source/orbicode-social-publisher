@@ -19,7 +19,7 @@ function ocsp_admin(): void {
     global $wpdb; $s=ocsp_settings(); $table=ocsp_table(); $page=sanitize_key($_GET['page']??'ocsp');
     echo '<style>
     .ocsp-admin {overflow-wrap:anywhere}
-    .ocsp-admin :is(input,select,textarea,.button,code){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+    .ocsp-admin :is(input,select,textarea,.button,code){box-sizing:border-box;max-width:calc(100% - 4px);white-space:normal;overflow-wrap:anywhere}
     .ocsp-admin .button{height:auto;line-height:1.5;padding:6px 10px}
     @media(max-width:600px){
         .ocsp-admin .widefat,.ocsp-admin tbody,.ocsp-admin tr,.ocsp-admin td{display:block;width:auto}

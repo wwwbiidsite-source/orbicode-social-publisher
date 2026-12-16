@@ -70,7 +70,7 @@ verify(is_array($r)&&$r['fb_id']==='111312870699462'&&$r['fb_token']==='page-sec
 verify(str_contains($GLOBALS['requests'][count($GLOBALS['requests'])-4][0],'after=cursor1'),'Pagination uses cursor on fixed Graph host');
 $GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}']];
 verify(ocsp_meta_resolve($s,'user-secret','orbicodeorg',false)->get_error_code()==='permissions','Missing permissions prevent connection');
-$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}']];
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}'],['code'=>200,'body'=>'{}']];
 verify(ocsp_meta_find_page($s,'user-secret','orbicodeorg')->get_error_code()==='page','No accessible target cannot silently connect another page');
 function get_posts($args){$GLOBALS['query']=$args;return [75];}
 $wpdb=new class {
@@ -93,7 +93,7 @@ foreach ($catalog as [$slug,$media,$tags,$copy]) verify($media>0 && str_starts_w
 $s['fb_id']='111312870699462';
 $GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"111312870699462","username":"orbicodeorg","category":"Business"}'],['code'=>200,'body'=>'{"instagram_business_account":{"id":"456","username":"other"}}']];
 verify(is_wp_error(ocsp_ig_identity($s,'fixture','456')),'Reject wrong Instagram');
-$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[{"id":"123","access_token":"private"}]}']];
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[{"id":"111312870699462","access_token":"private"}]}']];
 verify(!isset(ocsp_meta_find_page($s,'fixture','orbicodeorg',true)[0]['access_token']),'Page picker never includes credentials');
 verify(!ocsp_uk_copy('English headline','Короткий опис') && !ocsp_uk_copy('Заголовок','English text') && ocsp_uk_copy('Як підготувати сайт','Читайте статтю'),'Both fields need Ukrainian copy');
 define('OCSP_FILE','plugin.php');
@@ -104,4 +104,9 @@ $release=['tag_name'=>'v0.2.1','assets'=>[['name'=>'orbicode-social-publisher.zi
 verify(ocsp_update(false,['UpdateURI'=>'repo'],OCSP_FILE)['version']==='0.2.1','Stable GitHub release offered');
 $release['assets'][0]['browser_download_url']='https://example.org/package.zip';
 verify(ocsp_update(false,['UpdateURI'=>'repo'],OCSP_FILE)===false,'Untrusted package rejected');
+$responses=[['code'=>200,'body'=>'{"data":[]}'],['code'=>200,'body'=>'{"id":"111312870699462","username":"orbicodeorg","name":"OrbiCode","access_token":"fixture"}']];
+$found=ocsp_meta_find_page($s,'fixture','111312870699462',true);
+verify(is_array($found) && ($found[0]['id']??'')==='111312870699462' && !isset($found[0]['access_token']),'Empty accounts list falls back to verified Page endpoint');
+$responses=[['code'=>200,'body'=>'{"data":[]}'],['code'=>200,'body'=>'{"id":"111312870699462","username":"other","access_token":"fixture"}']];
+verify(is_wp_error(ocsp_meta_find_page($s,'fixture','111312870699462')),'Direct lookup fails closed on username mismatch');
 echo "$checks checks passed.\n";
