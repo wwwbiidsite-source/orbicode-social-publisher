@@ -10,7 +10,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out exact SHA-256 revision
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.1'
@@ -23,7 +29,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out exact SHA-256 revision
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Package
         run: |
           VERSION=$(sed -n 's/^ \* Version: //p' orbicode-social-publisher.php)
@@ -36,5 +48,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$RELEASE_TAG" dist/orbicode-social-publisher.zip --target "$GITHUB_SHA" --generate-notes
+          if gh release view --repo "$GITHUB_REPOSITORY" "$RELEASE_TAG" >/dev/null 2>&1; then exit 0; fi
+          gh release create --repo "$GITHUB_REPOSITORY" "$RELEASE_TAG" dist/orbicode-social-publisher.zip --target "$GITHUB_SHA" --generate-notes
