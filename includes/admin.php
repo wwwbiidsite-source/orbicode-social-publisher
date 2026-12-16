@@ -17,23 +17,39 @@ function ocsp_check_field(string $name,string $label,bool $checked): void { prin
 function ocsp_admin(): void {
     if (!current_user_can('manage_options')) return;
     global $wpdb; $s=ocsp_settings(); $table=ocsp_table(); $page=sanitize_key($_GET['page']??'ocsp');
-    echo '<div class="wrap"><h1>OrbiCode Social Publisher</h1><p>Facebook / Instagram — українська · LinkedIn — English</p>';
+    echo '<div class="wrap" style="overflow-wrap:anywhere;overflow-x:auto"><h1>OrbiCode Social Publisher</h1><p>Facebook / Instagram — українська · LinkedIn — English</p>';
     $notice=get_transient('ocsp_notice_'.get_current_user_id()); if($notice!==false) { delete_transient('ocsp_notice_'.get_current_user_id()); echo '<div class="notice notice-info is-dismissible"><p>'.esc_html($notice).'</p></div>'; }
     if (!function_exists('pll_get_post_language')) echo '<div class="notice notice-warning"><p>Активуйте Polylang. Без нього публікація заблокована.</p></div>';
+    if (in_array($page,['ocsp-settings','ocsp'],true)) {
+        echo '<p>'.esc_html('Facebook: '.($s['fb_name']??'сторінку не підтверджено').' · Instagram: '.(!empty($s['ig_name'])?'@'.$s['ig_name']:'не підтверджено')).'</p>';
+        if (get_option('ocsp_backup_012')) echo '<p>Резервну копію параметрів збережено.</p>';
+        if (!empty($s['meta_expiry'])) echo '<p>'.esc_html('Доступ Meta до '.wp_date('d.m.Y H:i',$s['meta_expiry'])).'</p>';
+        if (($s['meta_expiry']??PHP_INT_MAX)<time()+7*DAY_IN_SECONDS && !empty($s['meta_expiry']) || get_option('ocsp_invalid_fb') || get_option('ocsp_invalid_ig')) echo '<p><strong>Підключіть Meta повторно.</strong></p>';
+    }
     if ($page==='ocsp-settings') {
-        echo '<h2>Підключення Meta (Facebook / Instagram)</h2><p>Facebook — тільки сторінка компанії. Вкажіть точну сторінку: username, числовий Page ID або URL facebook.com/username. Для OAuth додайте в Meta цей Valid OAuth Redirect URI:</p><p><code>'.esc_html(ocsp_meta_callback_url()).'</code></p>';
+        $choice=get_transient('ocsp_pages_'.get_current_user_id());
+        if ($choice) {
+            ocsp_form('choose_page',$page);
+            echo '<label>Сторінка Facebook <select name="page_id" required><option value="">Оберіть сторінку</option>';
+            foreach ($choice['pages'] as $item) {
+                printf('<option value="%s" %s>%s</option>',esc_attr($item['id']),disabled($item['id']!=='111312870699462',true,false),esc_html($item['name'].' @'.$item['username']));
+            }
+            echo '</select></label> ';
+            ocsp_button('Підтвердити підключення');
+        }
+        echo '<h2>Підключення Meta (Facebook / Instagram)</h2><p>Facebook — тільки сторінка компанії. Дозволена лише сторінка @orbicodeorg. Після входу виберіть її у списку. Для OAuth додайте в Meta цей Valid OAuth Redirect URI:</p><p><code>'.esc_html(ocsp_meta_callback_url()).'</code></p>';
         ocsp_form('meta_oauth',$page);
-        ocsp_field('selector','Сторінка компанії (username / Page ID / URL)',$s['fb_id']);
-        ocsp_field('app_id','Meta App ID');
+
+        ocsp_field('app_id','Meta App ID','1177378131434527');
         ocsp_field('app_secret','Meta App Secret','','password');
-        ocsp_field('config_id','Configuration ID (для Facebook Login for Business; якщо потрібен)');
-        ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',false);
+        ocsp_field('config_id','Configuration ID (для Facebook Login for Business; якщо потрібен)','1965825567727732');
+        ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',true);
         ocsp_button('Підключити через Meta');
         echo '<h3>Альтернативно: User Access Token</h3><p>Вставте користувацький токен з Graph API Explorer. Плагін сам отримає Page Access Token для обраної сторінки. Не використовуйте застарілі дозволи.</p>';
         ocsp_form('meta_import',$page);
-        ocsp_field('selector','Сторінка компанії (username / Page ID / URL)',$s['fb_id']);
+
         ocsp_field('user_token','Meta User Access Token','','password');
-        ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',false);
+        ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',true);
         ocsp_button('Отримати та зберегти Page Token');
         echo '<hr><h2>Розклад та ручні налаштування</h2>';
         ocsp_form('settings',$page);
@@ -56,6 +72,12 @@ function ocsp_admin(): void {
         foreach(ocsp_networks() as $n=>$label) { ocsp_form('check',$page); echo '<input type="hidden" name="network" value="'.esc_attr($n).'">'; ocsp_button('Перевірити '.$label); }
         echo '<p>Токени можна задати в wp-config.php: OCSP_FB_TOKEN, OCSP_IG_TOKEN, OCSP_LI_TOKEN. Докладніше в README.</p>';
     } elseif($page==='ocsp-services') {
+        if (wp_parse_url(home_url(),PHP_URL_HOST)==='orbicode.org') {
+            ocsp_form('catalog',$page);
+            ocsp_button('Додати відсутні послуги OrbiCode');
+            ocsp_form('preflight',$page);
+            ocsp_button('Перевірити матеріали без публікації');
+        }
         $services=ocsp_services(); $edit=absint($_GET['edit']??0); $data=$services[$edit]??[];
         echo '<h2>Послуги</h2><table class="widefat striped"><thead><tr><th>Послуга</th><th>Активна</th><th>Дії</th></tr></thead><tbody>';
         foreach($services as $id=>$v) {
@@ -75,14 +97,14 @@ function ocsp_admin(): void {
         submit_button('Зберегти послугу'); echo '</form>';
     } elseif($page==='ocsp-blog') {
         $paged=max(1,absint($_GET['paged']??1));
-        $q=new WP_Query(['post_type'=>'post','post_status'=>'publish','posts_per_page'=>30,'paged'=>$paged,'lang'=>'','has_password'=>false]);
+        $q=new WP_Query(['post_type'=>'post','post_status'=>'publish','posts_per_page'=>30,'paged'=>$paged,'lang'=>!empty($s['li_on'])?'':'uk','orderby'=>['date'=>'ASC','ID'=>'ASC'],'has_password'=>false]);
         echo '<h2>Блог</h2><p>Опубліковані раніше записи можна позначити вручну. Публікація зараз надсилає пост до вибраної соцмережі.</p><table class="widefat striped"><thead><tr><th>Запис</th><th>Мова</th><th>Статус і дії</th></tr></thead><tbody>';
         foreach($q->posts as $p) {
             $id=$p->ID; $lang=function_exists('pll_get_post_language')?pll_get_post_language($id,'slug'):'';
             echo '<tr><td><a href="'.esc_url(get_edit_post_link($id)).'">'.esc_html($p->post_title).'</a></td><td>'.esc_html((string)$lang).'</td><td>';
             foreach(ocsp_networks() as $n=>$label) {
                 if($lang!==ocsp_lang($n)) continue;
-                $status=$wpdb->get_var($wpdb->prepare("SELECT status FROM $table WHERE job_key=%s",ocsp_job_key('blog',$id,$n,ocsp_target($n,$s),'')));
+                $status=$wpdb->get_var($wpdb->prepare("SELECT status FROM %i WHERE job_key=%s",$table,ocsp_job_key('blog',$id,$n,ocsp_target($n,$s),'')));
                 echo '<p><strong>'.esc_html($label).':</strong> '.esc_html(ocsp_status($status?:'pending')).'</p>';
                 if(!$status && ocsp_ready($n,$s)) {
                     foreach(['manual_blog'=>'Опублікувати зараз','mark_blog'=>'Позначити опублікованим'] as $task=>$text) {
@@ -95,7 +117,7 @@ function ocsp_admin(): void {
         }
         echo '</tbody></table><p>'.wp_kses_post(paginate_links(['base'=>admin_url('admin.php?page=ocsp-blog&paged=%#%'),'total'=>max(1,$q->max_num_pages),'current'=>$paged])).'</p>';
     } elseif($page==='ocsp-log') {
-        $paged=max(1,absint($_GET['paged']??1)); $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM $table ORDER BY id DESC LIMIT 50 OFFSET %d",($paged-1)*50));
+        $paged=max(1,absint($_GET['paged']??1)); $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM %i ORDER BY id DESC LIMIT 50 OFFSET %d",$table,($paged-1)*50));
         echo '<h2>Журнал</h2><p>Невизначений статус або «Надсилання» після перерваного запуску: перевірте соцмережу перед будь-яким повтором.</p><table class="widefat striped"><thead><tr><th>Час</th><th>Матеріал</th><th>Мережа</th><th>Статус</th><th>Деталі / ID</th><th>Дії</th></tr></thead><tbody>';
         foreach($rows as $r) {
             echo '<tr><td>'.esc_html(get_date_from_gmt($r->updated)).'</td><td>'.esc_html(get_the_title($r->source_id)?:('#'.$r->source_id)).'</td><td>'.esc_html(ocsp_networks()[$r->network]??'').'</td><td>'.esc_html(ocsp_status($r->status)).'</td><td>'.esc_html($r->detail.' '.$r->remote_id).'</td><td>';
@@ -103,7 +125,7 @@ function ocsp_admin(): void {
             foreach($actions as $task=>$label) { ocsp_form($task,$page); echo '<input type="hidden" name="id" value="'.esc_attr($r->id).'">'; ocsp_button($label); }
             echo '</td></tr>';
         }
-        $total=(int)$wpdb->get_var("SELECT COUNT(*) FROM $table");
+        $total=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i",$table));
         echo '</tbody></table><p>'.wp_kses_post(paginate_links(['base'=>admin_url('admin.php?page=ocsp-log&paged=%#%'),'total'=>max(1,(int)ceil($total/50)),'current'=>$paged])).'</p>';
     } else {
         echo '<h2>'.(!empty($s['active'])?'Автоматизація увімкнена':'Автоматизація призупинена').'</h2>';
@@ -115,7 +137,17 @@ function ocsp_admin(): void {
         $next=(int)get_option('ocsp_due_service',0);
         echo '<p>Послуги: '.esc_html(empty($s['active'])||empty($s['service'])?'пауза':($next?wp_date('d.m.Y H:i',$next):'через 48 годин після старту')).'</p>';
         foreach(['blog'=>'Блог','service'=>'Послуги'] as $kind=>$label) { ocsp_form('next_'.$kind,$page); ocsp_button('Ручний запуск: '.$label); }
-        $stats=$wpdb->get_results("SELECT status,COUNT(*) AS count FROM $table GROUP BY status");
+        echo '<p>'.esc_html('Активні послуги: '.count(array_filter(ocsp_services(),static fn($v)=>!empty($v['enabled'])))).'</p>';
+        foreach (['fb','ig'] as $net) {
+            $args=ocsp_blog_query($net,$s);
+            $args['posts_per_page']=1;
+            $q=new WP_Query($args);
+            $done=$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE network=%s AND target=%s AND kind='blog' AND status='published'",$table,$net,ocsp_target($net,$s)));
+            echo '<p>'.esc_html(ocsp_networks()[$net].' · опубліковано: '.(int)$done.' · очікують: '.$q->found_posts).'</p>';
+        }
+        $tick=get_option('ocsp_heartbeat');
+        echo '<p>'.esc_html('WP-Cron: '.($tick?wp_date('d.m.Y H:i:s',$tick):'очікуємо запуск').' · помилки: '.(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE status IN ('failed','uncertain')",$table))).'</p>';
+        $stats=$wpdb->get_results($wpdb->prepare("SELECT status,COUNT(*) AS count FROM %i GROUP BY status",$table));
         echo '<h2>Статистика</h2>'; foreach($stats as $v) echo '<p>'.esc_html(ocsp_status($v->status)).': '.esc_html($v->count).'</p>';
         echo '<p>Ручний запуск реально публікує матеріал у налаштовані мережі навіть коли автоматизацію призупинено.</p>';
     }
@@ -130,9 +162,12 @@ function ocsp_admin_action(): void {
     $id=absint($_POST['id']??0); $n=sanitize_key($_POST['network']??'');
     $input=static fn($k)=>sanitize_text_field(wp_unslash($_POST[$k]??''));
     $message='Збережено.';
-    if(in_array($task,['meta_oauth','meta_import'],true)) {
-        $s=ocsp_settings(); $selector=ocsp_meta_selector($input('selector')); $instagram=!empty($_POST['include_ig']);
-        $r=$task==='meta_oauth'?ocsp_meta_authorize($s,$input('app_id'),$input('app_secret'),$input('config_id'),$selector,$instagram):ocsp_meta_connect($s,$input('user_token'),$selector,$instagram);
+    if ($task==='choose_page') {
+        $r=ocsp_choose_page($input('page_id'));
+        $message=is_wp_error($r)?$r->get_error_message():$r;
+    } elseif(in_array($task,['meta_oauth','meta_import'],true)) {
+        $s=ocsp_settings(); $selector='orbicodeorg'; $instagram=!empty($_POST['include_ig']);
+        $r=$task==='meta_oauth'?ocsp_meta_authorize($s,$input('app_id'),$input('app_secret'),$input('config_id'),$selector,$instagram):ocsp_offer_pages($s,$input('user_token'),$instagram);
         $message=is_wp_error($r)?$r->get_error_message():$r;
     } elseif($task==='settings') {
         $s=ocsp_settings();
@@ -141,16 +176,53 @@ function ocsp_admin_action(): void {
         foreach(['meta_version','linkedin_version','fb_id','ig_id','li_id'] as $key) $s[$key]=$input($key);
         foreach(ocsp_networks() as $net=>$label) { if(!empty($_POST[$net.'_clear'])) $s[$net.'_token']=''; elseif($input($net.'_token')!=='') $s[$net.'_token']=$input($net.'_token'); }
         if(!preg_match('/^v\d{1,2}\.\d{1,2}$/D',$s['meta_version'])||!preg_match('/^\d{6}$/D',$s['linkedin_version'])) $message='Некоректна версія API. Налаштування не збережено.';
-        else { update_option('ocsp_settings',$s,false); if(!empty($s['active'])) ocsp_kick(); }
+        else {
+            $old=ocsp_settings();
+            foreach (['fb','ig'] as $net) {
+                if ($old[$net.'_id']!==$s[$net.'_id'] || $old[$net.'_token']!==$s[$net.'_token']) {
+                    unset($s[$net.'_name'],$s['meta_expiry']);
+                    delete_option('ocsp_invalid_'.$net);
+                }
+                if (!empty($_POST[$net.'_clear'])) $s[$net.'_on']=0;
+            }
+            ocsp_save($s);
+        }
+    } elseif ($task==='catalog' && wp_parse_url(home_url(),PHP_URL_HOST)==='orbicode.org') {
+        $services=ocsp_services();
+        $catalog=require __DIR__.'/catalog.php';
+        foreach ($catalog as $source=>[$slug,$image,$tags,$description]) {
+            $p=get_post($source);
+            if (isset($services[$source]) || !$p || $p->post_type!=='service' || $p->post_name!==$slug ||
+                $p->post_status!=='publish' || !current_user_can('edit_post',$source) ||
+                !ocsp_is_language($source,'uk') || !wp_attachment_is_image($image)) continue;
+            $services[$source]=['enabled'=>1,'image'=>$image,'uk_tags'=>$tags,'uk_description'=>$description,'en_tags'=>'','en_description'=>''];
+        }
+        update_option('ocsp_services',$services,false);
+        $message='Послуг у списку: '.count(ocsp_services());
+    } elseif ($task==='preflight') {
+        $s=ocsp_settings();
+        $sources=array_keys(array_filter(ocsp_services(),static fn($v)=>!empty($v['enabled'])));
+        $sources[]=ocsp_next_blog('fb',$s);
+        $issues=[];
+        foreach ($sources as $index=>$source) {
+            $kind=$index===array_key_last($sources)?'blog':'service';
+            $payload=ocsp_payload($kind,$source,'ig',$s);
+            $media=is_wp_error($payload)?$payload:ocsp_image($payload['image']);
+            if (is_wp_error($media)) $issues[]='#'.$source.' '.$media->get_error_message();
+        }
+        $message=$issues?implode(' · ',$issues):'Тексти й JPEG підготовлено: '.count($sources).'. Без надсилання до Meta.';
     } elseif($task==='save_service') {
         $p=get_post($id);
-        if(!$p||$p->post_type==='post'||!ocsp_is_language($id,'uk')||!current_user_can('edit_post',$id)) $message='Вкажіть ID української сторінки послуги.';
+        if(!$p||$p->post_type!=='service'||$p->post_status!=='publish'||!wp_attachment_is_image(absint($_POST['image']??0))||!ocsp_is_language($id,'uk')||!current_user_can('edit_post',$id)) $message='Вкажіть ID української сторінки послуги.';
         else { $services=ocsp_services(); $v=['enabled'=>empty($_POST['enabled'])?0:1,'image'=>absint($_POST['image']??0)]; foreach(['uk','en'] as $lang){$v[$lang.'_description']=sanitize_textarea_field(wp_unslash($_POST[$lang.'_description']??''));$v[$lang.'_tags']=$input($lang.'_tags');} $services[$id]=$v; update_option('ocsp_services',$services,false); }
     } elseif($task==='exclude') {
         if($id&&get_post_type($id)==='post'&&current_user_can('edit_post',$id)) { if(get_post_meta($id,'_ocsp_excluded',true)) delete_post_meta($id,'_ocsp_excluded'); else update_post_meta($id,'_ocsp_excluded',1); }
     } else {
         $s=ocsp_settings(); $result=null;
-        if($task==='check'&&isset(ocsp_networks()[$n])) $result=ocsp_check($n,$s);
+        if($task==='check'&&isset(ocsp_networks()[$n])) {
+            $result=ocsp_check($n,$s);
+            if (is_wp_error($result) && $result->get_error_code()==='expired') update_option('ocsp_invalid_'.$n,ocsp_target($n,$s),false);
+        }
         elseif($task==='next_blog'||$task==='next_service') $result=ocsp_run($task==='next_blog'?'blog':'service',true);
         elseif($task==='manual_blog'&&$id&&isset(ocsp_networks()[$n])) $result=ocsp_run('blog',true,$id,$n);
         elseif($task==='manual_service'&&$id) $result=ocsp_run('service',true,$id);
@@ -160,7 +232,7 @@ function ocsp_admin_action(): void {
             return $ok?'Позначено опублікованим.':new WP_Error('duplicate','Запис уже має статус.');
         });
         elseif(in_array($task,['retry','resolve_yes','resolve_no'],true)&&$id) $result=ocsp_lock(function() use($task,$id,$s){
-            global $wpdb; $t=ocsp_table(); $r=$wpdb->get_row($wpdb->prepare("SELECT * FROM $t WHERE id=%d",$id));
+            global $wpdb; $t=ocsp_table(); $r=$wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE id=%d",$t,$id));
             if(!$r) return new WP_Error('job','Завдання не знайдено.');
             if($task==='retry') {
                 if($r->status!=='failed'||$r->target!==ocsp_target($r->network,$s)) return new WP_Error('job','Статус або акаунт змінився.');

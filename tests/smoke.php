@@ -21,14 +21,14 @@ verify(ocsp_hashtags(['WordPress','SEO','Розробка сайтів','SEO'])=
 verify(ocsp_manual_tags('#WordPress #SEO')==='#WordPress #SEO','Manual hashtags');
 $p=['title'=>'Test','description'=>str_repeat('а',3000),'tags'=>'#a #b #c #d #e #f','url'=>'https://example.org/post','image'=>0];
 verify(str_ends_with(ocsp_caption($p,'ig'),'#a #b #c #d #e'),'Instagram caps hashtags at five');
-verify(!str_contains(ocsp_caption($p,'ig'),$p['url']),'Instagram uses profile link');
+verify(str_contains(ocsp_caption($p,'ig'),$p['url']),'Instagram includes article URL');
 verify(str_contains(ocsp_caption($p,'li'),$p['url']),'LinkedIn contains URL');
 verify(ocsp_job_key('blog',1,'fb','a','')!==ocsp_job_key('blog',1,'ig','a',''),'Network deduplication keys');
 verify(ocsp_job_key('service',1,'fb','a','x')!==ocsp_job_key('service',1,'fb','a','y'),'Recurring service cycles');
-$s=ocsp_defaults();$s['fb_id']='123';$s['fb_token']='test';$s['li_id']='urn:li:person:abc';$s['li_token']='test';
-$GLOBALS['requests']=[];$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"123","name":"Company","category":"Business"}'],['code'=>200,'body'=>'{"id":"123_456"}']];
+$s=ocsp_defaults();$s['fb_id']='111312870699462';$s['fb_token']='test';$s['li_id']='urn:li:person:abc';$s['li_token']='test';
+$GLOBALS['requests']=[];$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"111312870699462","name":"Company","category":"Business","username":"orbicodeorg"}'],['code'=>200,'body'=>'{"id":"123_456"}']];
 verify(ocsp_publish('fb',$p,$s)==='123_456','Facebook feed response');
-verify(str_ends_with($GLOBALS['requests'][1][0],'/123/feed'),'Facebook feed endpoint');
+verify(str_ends_with($GLOBALS['requests'][1][0],'/111312870699462/feed'),'Facebook feed endpoint');
 $GLOBALS['responses']=[['code'=>201,'headers'=>['x-restli-id'=>'urn:li:share:123']]];
 verify(ocsp_publish('li',$p,$s)==='urn:li:share:123','LinkedIn article post response');
 $body=json_decode($GLOBALS['requests'][2][1]['body'],true);
@@ -37,7 +37,7 @@ $GLOBALS['responses']=[new WP_Error('timeout','private details')];
 $r=ocsp_request('https://example.org','test','POST',[],[],true);
 verify($r->get_error_code()==='uncertain'&&!str_contains($r->get_error_message(),'private details'),'Ambiguous publish does not expose transport details');
 $GLOBALS['responses']=[['code'=>429,'body'=>'{"error":{"code":4}}']];
-verify(ocsp_request('https://example.org','test','POST',[],[],true)->get_error_code()==='api','Definite rate limit is retryable manually');
+verify(ocsp_request('https://example.org','test','POST',[],[],true)->get_error_code()==='temporary','Definite rate limit is retryable');
 $GLOBALS['responses']=[['code'=>503]];
 verify(ocsp_request('https://example.org','test','POST',[],[],true)->get_error_code()==='uncertain','Server failure treated as uncertain');
 verify(ocsp_next_due('blog',0,1000)===1000,'New blog connection due immediately');
@@ -49,8 +49,8 @@ verify($key!==ocsp_due_key('fb',$s),'New account has independent deadline');
 verify(ocsp_schedules([])['ocsp_minute']['interval']===60,'Minute scheduler heartbeat');
 verify(ocsp_meta_scopes(false)===['pages_show_list','pages_read_engagement','pages_manage_posts'],'Facebook OAuth only current Page scopes');
 verify(in_array('instagram_content_publish',ocsp_meta_scopes(true),true)&&!in_array('manage_pages',ocsp_meta_scopes(true),true),'Instagram scopes and no obsolete permission');
-verify(ocsp_meta_selector('https://www.facebook.com/biidsiteua/')==='biidsiteua'&&ocsp_meta_selector('https://evil.example/page')==='','Only exact Facebook page selector accepted');
-verify(ocsp_meta_page_matches(['id'=>'123','username'=>'BiiDSiteUA'],'biidsiteua')&&!ocsp_meta_page_matches(['id'=>'124','username'=>'other'],'biidsiteua'),'Exact page match');
+verify(ocsp_meta_selector('https://www.facebook.com/orbicodeorg/')==='orbicodeorg'&&ocsp_meta_selector('https://evil.example/page')==='','Only exact Facebook page selector accepted');
+verify(ocsp_meta_page_matches(['id'=>'111312870699462','username'=>'OrbiCodeOrg'],'orbicodeorg')&&!ocsp_meta_page_matches(['id'=>'124','username'=>'other'],'orbicodeorg'),'Exact page match');
 $GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"999","name":"Personal"}']];
 verify(is_wp_error(ocsp_publish('fb',$p,$s)),'Personal or mismatched identity blocked before publish');
 $GLOBALS['responses']=[['code'=>401,'body'=>'{"error":{"code":190,"error_subcode":463}}']];
@@ -60,16 +60,39 @@ $perms=[];foreach(ocsp_meta_scopes(true) as $permission) $perms[]=['permission'=
 $GLOBALS['responses']=[
  ['code'=>200,'body'=>json_encode(['data'=>$perms])],
  ['code'=>200,'body'=>'{"data":[{"id":"999","username":"other","access_token":"other-secret"}],"paging":{"next":"https://untrusted.example/","cursors":{"after":"cursor1"}}}'],
- ['code'=>200,'body'=>'{"data":[{"id":"123","username":"biidsiteua","name":"OrbiCode","access_token":"page-secret"}]}'],
- ['code'=>200,'body'=>'{"id":"123","name":"OrbiCode","category":"Business"}'],
+ ['code'=>200,'body'=>'{"data":[{"id":"111312870699462","username":"orbicodeorg","name":"OrbiCode","access_token":"page-secret"}]}'],
+ ['code'=>200,'body'=>'{"id":"111312870699462","name":"OrbiCode","category":"Business","username":"orbicodeorg"}'],
  ['code'=>200,'body'=>'{"instagram_business_account":{"id":"456"}}'],
- ['code'=>200,'body'=>'{"id":"456","username":"orbicode"}']
+ ['code'=>200,'body'=>'{"id":"456","username":"orbicode_org"}']
 ];
-$r=ocsp_meta_resolve($s,'user-secret','biidsiteua',true);
-verify(is_array($r)&&$r['fb_id']==='123'&&$r['fb_token']==='page-secret'&&$r['ig_id']==='456','User token resolves exact Page and linked Instagram');
+$r=ocsp_meta_resolve($s,'user-secret','orbicodeorg',true);
+verify(is_array($r)&&$r['fb_id']==='111312870699462'&&$r['fb_token']==='page-secret'&&$r['ig_id']==='456','User token resolves exact Page and linked Instagram');
 verify(str_contains($GLOBALS['requests'][count($GLOBALS['requests'])-4][0],'after=cursor1'),'Pagination uses cursor on fixed Graph host');
 $GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}']];
-verify(ocsp_meta_resolve($s,'user-secret','biidsiteua',false)->get_error_code()==='permissions','Missing permissions prevent connection');
+verify(ocsp_meta_resolve($s,'user-secret','orbicodeorg',false)->get_error_code()==='permissions','Missing permissions prevent connection');
 $GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[]}']];
-verify(ocsp_meta_find_page($s,'user-secret','biidsiteua')->get_error_code()==='page','No accessible target cannot silently connect another page');
+verify(ocsp_meta_find_page($s,'user-secret','orbicodeorg')->get_error_code()==='page','No accessible target cannot silently connect another page');
+function get_posts($args){$GLOBALS['query']=$args;return [75];}
+$wpdb=new class {
+    public $prefix='wp_';
+    function prepare($sql,...$args){return $sql;}
+    function get_col($query){return [76];}
+};
+ocsp_next_blog('ig',$s);
+verify($query['orderby']===['date'=>'ASC','ID'=>'ASC'] && $query['lang']==='uk' && $query['post__not_in']===[76],'Oldest eligible Ukrainian article first');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"111312870699462","category":"Business","username":"different"}']];
+verify(is_wp_error(ocsp_meta_page_identity($s,'example','111312870699462')),'Reject other business username');
+verify(ocsp_retry_delay(0)===900 && ocsp_retry_delay(1)===3600 && ocsp_retry_delay(2)===0,'Bounded retries');
+function wp_salt($scheme){return 'fixture';}
+$sealed=ocsp_seal('fixture-value');
+verify(!str_contains($sealed,'fixture-value') && ocsp_open($sealed)==='fixture-value','Secrets encrypted at rest');
+verify(ocsp_open(substr($sealed,0,-6).'AAAAAA')==='','Reject tampering');
+$catalog=require __DIR__.'/../includes/catalog.php';
+verify(count($catalog)===17 && !isset($catalog[62]),'Service catalog excludes pricing page');
+foreach ($catalog as [$slug,$media,$tags,$copy]) verify($media>0 && str_starts_with($slug,'service-') && substr_count($tags,'#')===3 && preg_match('/[іїє]/u',$copy),'Service '.$slug);
+$s['fb_id']='111312870699462';
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"111312870699462","username":"orbicodeorg","category":"Business"}'],['code'=>200,'body'=>'{"instagram_business_account":{"id":"456","username":"other"}}']];
+verify(is_wp_error(ocsp_ig_identity($s,'fixture','456')),'Reject wrong Instagram');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"data":[{"id":"123","access_token":"private"}]}']];
+verify(!isset(ocsp_meta_find_page($s,'fixture','orbicodeorg',true)[0]['access_token']),'Page picker never includes credentials');
 echo "$checks checks passed.\n";

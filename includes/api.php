@@ -14,6 +14,10 @@ function ocsp_request(string $url,string $token,string $method='GET',$body=null,
         $msg='API HTTP '.$code.($sub?' / code '.$sub:'').($subcode?' / subcode '.$subcode:'').'. ';
         $msg.=$sub===190?'Недійсний або прострочений токен Meta. Підключіть сторінку заново.':'Перевірте токен, дозволи та параметри.';
         if ($publishes && ($code>=500 || $code===408 || ($code>=200&&$code<300))) return new WP_Error('uncertain',$msg.' Перевірте соцмережу перед повтором.');
+        if ($sub===190) return new WP_Error('expired',$msg);
+        if ($code===429 || ($code===400 && (in_array($sub,[4,17,32,613],true) || !empty($json['error']['is_transient'])))) {
+            return new WP_Error('temporary','Тимчасова відмова API або ліміт запитів. HTTP '.$code.' / code '.$sub);
+        }
         return new WP_Error('api',$msg);
     }
     return ['data'=>is_array($json)?$json:[],'response'=>$r];
@@ -37,13 +41,18 @@ function ocsp_image(int $id) {
         $side=min(1080,$w,$h);
         if ($side<320) return new WP_Error('image','Зображення замале (мінімум 320 × 320).');
         $src=min($w,$h);
+        if ($w/$h>=0.8 && $w/$h<=1.91) {
+            $crop=$w>1080?$editor->resize(1080,1350,false):true;
+        } else {
         $crop=$editor->crop((int)(($w-$src)/2),(int)(($h-$src)/2),$src,$src,$side,$side);
+        }
         if (is_wp_error($crop)) return new WP_Error('image','Не вдалося обрізати зображення.');
         $editor->set_quality(85); $saved=$editor->save($out,'image/jpeg');
         if (is_wp_error($saved)) return new WP_Error('image','Не вдалося зберегти JPEG.');
     }
     $url=trailingslashit($upload['baseurl']).'ocsp-media/'.$name;
     if (!wp_http_validate_url($url) || wp_parse_url($url,PHP_URL_SCHEME)!=='https') return new WP_Error('image','Потрібен публічний HTTPS URL зображення.');
+    if (filesize($out)>8000000) return new WP_Error('image','JPEG перевищує 8 МБ.');
     return ['url'=>$url,'file'=>$out];
 }
 function ocsp_publish(string $n,array $p,array $s) {
@@ -58,7 +67,8 @@ function ocsp_publish(string $n,array $p,array $s) {
         return $r['data']['post_id']??$r['data']['id']??new WP_Error('uncertain','Facebook не повернув ID поста. Перевірте сторінку.');
     }
     if ($n==='ig') {
-        if (!ctype_digit($id)) return new WP_Error('id','Некоректний Instagram User ID.');
+        $check=ocsp_ig_identity($s,$token,$id);
+        if (is_wp_error($check)) return $check;
         $img=ocsp_image($p['image']); if(is_wp_error($img)) return $img;
         $r=ocsp_graph($s,$id.'/media',$token,'POST',['image_url'=>$img['url'],'caption'=>$caption]);
         if (is_wp_error($r)) return $r;
@@ -72,7 +82,7 @@ function ocsp_publish(string $n,array $p,array $s) {
             if ($status!=='IN_PROGRESS') return new WP_Error('container','Instagram не підготував медіа.');
             if ($i<2) sleep(2);
         }
-        if ($status!=='FINISHED') return new WP_Error('container','Медіа ще обробляється. Можна повторити завдання пізніше.');
+        if ($status!=='FINISHED') return new WP_Error('temporary','Медіа ще обробляється. Можна повторити завдання пізніше.');
         $r=ocsp_graph($s,$id.'/media_publish',$token,'POST',['creation_id'=>$container],true);
         if(is_wp_error($r)) return $r;
         return $r['data']['id']??new WP_Error('uncertain','Instagram не повернув ID поста. Перевірте акаунт.');
@@ -109,6 +119,16 @@ function ocsp_check(string $n,array $s) {
         return is_wp_error($r)?$r:'Facebook-сторінку підтверджено: '.($r['name']??$id).'. Дозвіл публікації потребує ручного тесту.';
     }
     if(!ctype_digit($id)) return new WP_Error('id','Некоректний ID.');
-    $r=ocsp_graph($s,$id.'?fields=id',$token);
-    return is_wp_error($r)?$r:(!empty($r['data']['id'])?'ID доступний. Дозвіл публікації потребує ручного тесту.':new WP_Error('check','ID недоступний.'));
+    $r=ocsp_ig_identity($s,$token,$id);
+    return is_wp_error($r)?$r:'Підтверджено @orbicode_org.';
+}
+function ocsp_ig_identity(array $s,string $token,string $id) {
+    if (!ctype_digit($id)) return new WP_Error('id','Некоректний Instagram ID.');
+    $page=ocsp_meta_page_identity($s,$token,$s['fb_id']);
+    if (is_wp_error($page)) return $page;
+    $r=ocsp_graph($s,'me?fields=instagram_business_account{id,username}',$token);
+    if (is_wp_error($r)) return $r;
+    $ig=$r['data']['instagram_business_account']??[];
+    if ((string)($ig['id']??'')!==$id || ($ig['username']??'')!=='orbicode_org') return new WP_Error('instagram','Не підтверджено зв’язок з @orbicode_org.');
+    return $ig;
 }

@@ -4,15 +4,50 @@ function ocsp_table(): string { global $wpdb; return $wpdb->prefix . 'ocsp_jobs'
 function ocsp_defaults(): array {
     return ['active'=>0,'blog'=>1,'service'=>1,'meta_version'=>'v27.0','linkedin_version'=>'202609','fb_on'=>0,'ig_on'=>0,'li_on'=>0,'fb_id'=>'','ig_id'=>'','li_id'=>'','fb_token'=>'','ig_token'=>'','li_token'=>'','fallback'=>0];
 }
+// The option and its rollback copy never contain new plaintext credentials.
+function ocsp_seal(string $value): string {
+    if ($value==='') return '';
+    $iv=random_bytes(12);
+    $cipher=openssl_encrypt($value,'aes-256-gcm',hash('sha256',wp_salt('auth').'|ocsp',true),OPENSSL_RAW_DATA,$iv,$tag);
+    if ($cipher===false) throw new RuntimeException('Не вдалося захистити облікові дані.');
+    return 'enc1:'.base64_encode($iv.$tag.$cipher);
+}
+function ocsp_open(string $value): string {
+    if (!str_starts_with($value,'enc1:')) return $value;
+    $raw=base64_decode(substr($value,5),true);
+    if ($raw===false || strlen($raw)<29 || !function_exists('openssl_decrypt')) return '';
+    return (string)openssl_decrypt(substr($raw,28),'aes-256-gcm',hash('sha256',wp_salt('auth').'|ocsp',true),OPENSSL_RAW_DATA,substr($raw,0,12),substr($raw,12,16));
+}
+function ocsp_protect(array $s): array {
+    foreach (array_keys(ocsp_networks()) as $n) {
+        $key=$n.'_token';
+        if (!empty($s[$key]) && !str_starts_with($s[$key],'enc1:')) $s[$key]=ocsp_seal($s[$key]);
+    }
+    return $s;
+}
+function ocsp_migrate(): void {
+    if (get_option('ocsp_backup_012') || !function_exists('openssl_encrypt')) return;
+    ocsp_lock(function(){
+        $s=ocsp_protect(ocsp_settings());
+        if (add_option('ocsp_backup_012',['settings'=>$s,'services'=>ocsp_services(),'time'=>time()],'','no')) {
+            update_option('ocsp_settings',$s,false);
+        }
+    });
+}
+function ocsp_save(array $s): void {
+    if (!function_exists('openssl_encrypt') || !get_option('ocsp_backup_012')) wp_die('Перевірте OpenSSL і резервну копію налаштувань.');
+    update_option('ocsp_settings',ocsp_protect($s),false);
+    if (!empty($s['active'])) ocsp_kick();
+}
 function ocsp_settings(): array { return wp_parse_args((array)get_option('ocsp_settings', []), ocsp_defaults()); }
 function ocsp_services(): array { return (array)get_option('ocsp_services', []); }
 function ocsp_token(string $network, array $s): string {
     $constant = 'OCSP_' . strtoupper($network) . '_TOKEN';
-    return defined($constant) ? (string)constant($constant) : (string)$s[$network.'_token'];
+    return defined($constant) ? (string)constant($constant) : ocsp_open((string)$s[$network.'_token']);
 }
 function ocsp_networks(): array { return ['fb'=>'Facebook','ig'=>'Instagram','li'=>'LinkedIn']; }
 function ocsp_lang(string $network): string { return $network === 'li' ? 'en' : 'uk'; }
-function ocsp_ready(string $n, array $s): bool { return !empty($s[$n.'_on']) && !empty($s[$n.'_id']) && ocsp_token($n,$s) !== ''; }
+function ocsp_ready(string $n, array $s): bool { return !empty($s[$n.'_on']) && get_option('ocsp_invalid_'.$n)!==ocsp_target($n,$s) && !empty($s[$n.'_id']) && ocsp_token($n,$s) !== ''; }
 function ocsp_target(string $n, array $s): string { return hash('sha256', $n.'|'.$s[$n.'_id']); }
 function ocsp_schedules(array $s): array {
     $s['ocsp_minute']=['interval'=>60,'display'=>'OrbiCode: 1 хвилина'];
@@ -51,6 +86,7 @@ function ocsp_boot_schedule(): void {
         foreach (['ocsp_blog_tick','ocsp_service_tick','ocsp_retry_tick'] as $hook) wp_unschedule_hook($hook);
         update_option('ocsp_schedule_version',OCSP_VERSION,false);
     }
+
     if (!wp_next_scheduled('ocsp_dispatch_tick')) wp_schedule_event(time(),'ocsp_minute','ocsp_dispatch_tick');
 }
 function ocsp_kick(): void {
@@ -62,18 +98,22 @@ function ocsp_next_due(string $kind,int $previous,int $now): int { return $previ
 function ocsp_dispatch(): void {
     // Keep the actual publication off the admin request. Each target has its own persisted deadline.
     ocsp_lock(function() {
+        update_option('ocsp_heartbeat',time(),false);
         $s=ocsp_settings();
         if (empty($s['active']) || !function_exists('pll_get_post_language')) return;
         $nets=array_filter(array_keys(ocsp_networks()),static fn($n)=>ocsp_ready($n,$s));
         if (!$nets) return;
         $now=time();
+        ocsp_retries($s);
         if (!empty($s['service']) && !(int)get_option('ocsp_due_service',0)) update_option('ocsp_due_service',ocsp_next_due('service',0,$now),false);
         if (!empty($s['blog'])) foreach($nets as $n) {
             $key=ocsp_due_key($n,$s); $due=ocsp_next_due('blog',(int)get_option($key,0),$now);
             if ($due>time()) continue;
+            $source=ocsp_next_blog($n,$s);
+            if (!$source) continue;
             // Advance before making a remote request, preventing bursts after a timeout or missed Cron.
             update_option($key,time()+ocsp_interval('blog'),false);
-            ocsp_run_locked('blog',false,0,$n);
+            ocsp_run_locked('blog',false,$source,$n);
         }
         if (!empty($s['service']) && (int)get_option('ocsp_due_service',0)<=time() && array_filter(ocsp_services(),static fn($v)=>!empty($v['enabled']))) {
             update_option('ocsp_due_service',time()+ocsp_interval('service'),false);
@@ -109,7 +149,7 @@ function ocsp_manual_tags(string $s): string {
     return ocsp_hashtags(preg_split('/[,;\r\n]+/u',$s)?:[]);
 }
 function ocsp_caption(array $p,string $n): string {
-    $tail=$n==='ig' ? "\n\nПосилання у профілі." : "\n\n".$p['url'];
+    $tail=($n==='ig' ? "\n\nАдреса для копіювання: " : "\n\n").$p['url'];
     $tags=$n==='ig'?implode(' ',array_slice(preg_split('/\s+/u',$p['tags'])?:[],0,5)):$p['tags'];
     $tail.=$tags!=='' ? "\n\n".$tags : '';
     $limit=$n==='ig'?2200:($n==='li'?3000:5000);
@@ -123,6 +163,7 @@ function ocsp_payload(string $kind,int $source,string $n,array $s) {
         if (empty($service['enabled'])) return new WP_Error('service','Послугу вимкнено.');
         if ($lang==='en') $id=function_exists('pll_get_post')?(int)pll_get_post($source,'en'):0;
     }
+    if (!$id) return new WP_Error('source','Матеріал відсутній.');
     $p=get_post($id);
     if (!$p || $p->post_status!=='publish' || $p->post_password!=='' || !ocsp_is_language($id,$lang) || ($kind==='blog' && $p->post_type!=='post')) return new WP_Error('source','Немає відкритого опублікованого матеріалу потрібною мовою.');
     if ($kind==='blog') {
@@ -139,6 +180,8 @@ function ocsp_payload(string $kind,int $source,string $n,array $s) {
         $image=(int)($service['image']??0);
     }
     $url=add_query_arg(['utm_source'=>['fb'=>'facebook','ig'=>'instagram','li'=>'linkedin'][$n],'utm_medium'=>'social','utm_campaign'=>$kind==='blog'?'blog':'services'],get_permalink($id));
+    if ($n==='ig') $url=get_permalink($id);
+    if ($n!=='li' && !preg_match('/[а-яіїєґ]/iu',ocsp_text(get_the_title($id)).' '.$description)) return new WP_Error('language','Перевірте українську версію матеріалу.');
     return ['title'=>ocsp_text(get_the_title($id)),'description'=>$description,'tags'=>$tags,'url'=>$url,'image'=>$image ?: (int)$s['fallback']];
 }
 function ocsp_job_key(string $kind,int $source,string $n,string $target,string $cycle): string { return hash('sha256',implode('|',[$kind,$source,$n,$target,$cycle])); }
@@ -146,11 +189,28 @@ function ocsp_job_update(int $id,string $status,string $detail='',string $remote
     global $wpdb;
     return $wpdb->update(ocsp_table(),['status'=>$status,'detail'=>ocsp_cut($detail,250),'remote_id'=>ocsp_cut($remote,250),'updated'=>gmdate('Y-m-d H:i:s')],['id'=>$id])!==false;
 }
+function ocsp_retry_delay(int $count): int { return [900,3600][$count]??0; }
+function ocsp_retries(array $s): void {
+    global $wpdb;
+    $pending=get_option('ocsp_retries',[]);
+    foreach ($pending as $id=>$item) {
+        if ($item['due']>time()) continue;
+        $job=$wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE id=%d',ocsp_table(),$id));
+        if (!$job || $job->status!=='failed' || $job->target!==ocsp_target($job->network,$s)) {
+            unset($pending[$id]);
+            update_option('ocsp_retries',$pending,false);
+            continue;
+        }
+        if (empty($s[$job->kind]) || !ocsp_ready($job->network,$s)) continue;
+        ocsp_attempt($job->kind,(int)$job->source_id,$job->network,$s,$job->cycle,(int)$id);
+        break;
+    }
+}
 function ocsp_attempt(string $kind,int $source,string $n,array $s,string $cycle='',int $retry=0) {
     global $wpdb;
     if (!ocsp_ready($n,$s)) return new WP_Error('connection','Мережу не налаштовано або вимкнено.');
     $target=ocsp_target($n,$s); $key=ocsp_job_key($kind,$source,$n,$target,$cycle); $table=ocsp_table();
-    $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE job_key=%s",$key));
+    $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM %i WHERE job_key=%s",$table,$key));
     if ($existing && (!$retry || (int)$existing->id!==$retry || $existing->status!=='failed')) return new WP_Error('duplicate','Завдання вже існує. Перевірте журнал.');
     $payload=ocsp_payload($kind,$source,$n,$s);
     if (is_wp_error($payload) && $kind==='service' && $payload->get_error_code()==='source') return $payload; // Missing translation: skip.
@@ -158,17 +218,32 @@ function ocsp_attempt(string $kind,int $source,string $n,array $s,string $cycle=
         if (!$wpdb->insert($table,['job_key'=>$key,'kind'=>$kind,'source_id'=>$source,'network'=>$n,'target'=>$target,'cycle'=>$cycle,'status'=>'sending','updated'=>gmdate('Y-m-d H:i:s')])) return new WP_Error('db','Не вдалося зарезервувати завдання.');
         $job=(int)$wpdb->insert_id;
     } else { $job=(int)$existing->id; if (!ocsp_job_update($job,'sending')) return new WP_Error('db','Не вдалося оновити завдання.'); }
+    $pending=get_option('ocsp_retries',[]);
+    $count=$pending[$job]['count']??0;
+    if (isset($pending[$job])) {
+        unset($pending[$job]);
+        update_option('ocsp_retries',$pending,false);
+    }
     if (is_wp_error($payload)) { ocsp_job_update($job,'failed',$payload->get_error_message()); return $payload; }
     try { $result=ocsp_publish($n,$payload,$s); }
     catch (Throwable $e) { $result=new WP_Error('uncertain','Перервано виконання; перевірте соцмережу перед повтором.'); }
-    if (is_wp_error($result)) { ocsp_job_update($job,$result->get_error_code()==='uncertain'?'uncertain':'failed',$result->get_error_message()); return $result; }
+    if (is_wp_error($result)) {
+        if ($result->get_error_code()==='temporary' && ($delay=ocsp_retry_delay($count))) {
+            $pending[$job]=['count'=>$count+1,'due'=>time()+$delay];
+            update_option('ocsp_retries',$pending,false);
+        }
+        if ($result->get_error_code()==='expired') update_option('ocsp_invalid_'.$n,ocsp_target($n,$s),false);
+        ocsp_job_update($job,$result->get_error_code()==='uncertain'?'uncertain':'failed',$result->get_error_message()); return $result; }
     if (!ocsp_job_update($job,'published','Успішно',(string)$result)) return new WP_Error('uncertain','Пост створено, але статус не збережено. Перевірте журнал.');
     return $result;
 }
-function ocsp_next_blog(string $n,array $s): int {
+function ocsp_blog_query(string $n,array $s): array {
     global $wpdb; $t=ocsp_table();
-    $excluded=$wpdb->get_col($wpdb->prepare("SELECT source_id FROM $t WHERE kind='blog' AND network=%s AND target=%s",$n,ocsp_target($n,$s)));
-    $ids=get_posts(['post_type'=>'post','post_status'=>'publish','has_password'=>false,'lang'=>ocsp_lang($n),'suppress_filters'=>false,'fields'=>'ids','numberposts'=>1,'orderby'=>['date'=>'DESC','ID'=>'DESC'],'post__not_in'=>array_map('intval',$excluded),'meta_query'=>[['key'=>'_ocsp_excluded','compare'=>'NOT EXISTS']]]);
+    $excluded=$wpdb->get_col($wpdb->prepare("SELECT source_id FROM %i WHERE kind='blog' AND network=%s AND target=%s",$t,$n,ocsp_target($n,$s)));
+    return ['post_type'=>'post','post_status'=>'publish','has_password'=>false,'lang'=>ocsp_lang($n),'suppress_filters'=>false,'fields'=>'ids','numberposts'=>1,'orderby'=>['date'=>'ASC','ID'=>'ASC'],'post__not_in'=>array_map('intval',$excluded),'meta_query'=>[['key'=>'_ocsp_excluded','compare'=>'NOT EXISTS']]];
+}
+function ocsp_next_blog(string $n,array $s): int {
+    $ids=get_posts(ocsp_blog_query($n,$s));
     return (int)($ids[0]??0);
 }
 function ocsp_run(string $kind,bool $manual=false,int $source=0,string $network='') {
