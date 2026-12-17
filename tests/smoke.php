@@ -11,6 +11,7 @@ function wp_remote_retrieve_response_code($r){return $r['code'];}
 function wp_remote_retrieve_body($r){return $r['body']??'';}
 function wp_remote_retrieve_header($r,$key){return $r['headers'][$key]??'';}
 require __DIR__.'/../includes/core.php'; require __DIR__.'/../includes/api.php'; require __DIR__.'/../includes/meta-connect.php';
+require __DIR__.'/../includes/linkedin.php';
 $checks=0;
 function verify($test,$message){global $checks; if(!$test){fwrite(STDERR,"FAIL: $message\n");exit(1);} $checks++;echo "PASS: $message\n";}
 verify(ocsp_lang('fb')==='uk'&&ocsp_lang('ig')==='uk'&&ocsp_lang('li')==='en','Network language rules');
@@ -29,10 +30,16 @@ $s=ocsp_defaults();$s['fb_id']='111312870699462';$s['fb_token']='test';$s['li_id
 $GLOBALS['requests']=[];$GLOBALS['responses']=[['code'=>200,'body'=>'{"id":"111312870699462","name":"Company","category":"Business","username":"orbicodeorg"}'],['code'=>200,'body'=>'{"id":"123_456"}']];
 verify(ocsp_publish('fb',$p,$s)==='123_456','Facebook feed response');
 verify(str_ends_with($GLOBALS['requests'][1][0],'/111312870699462/feed'),'Facebook feed endpoint');
-$GLOBALS['responses']=[['code'=>201,'headers'=>['x-restli-id'=>'urn:li:share:123']]];
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"sub":"abc"}'],['code'=>201,'headers'=>['x-restli-id'=>'urn:li:share:123']]];
 verify(ocsp_publish('li',$p,$s)==='urn:li:share:123','LinkedIn article post response');
-$body=json_decode($GLOBALS['requests'][2][1]['body'],true);
+verify($GLOBALS['requests'][2][0]==='https://api.linkedin.com/v2/userinfo','Member identity checked before posting');
+$body=json_decode($GLOBALS['requests'][3][1]['body'],true);
 verify($body['content']['article']['source']===$p['url']&&$body['author']===$s['li_id'],'LinkedIn article author and URL');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{"sub":"another"}']];
+verify(ocsp_publish('li',$p,$s)->get_error_code()==='li_identity' && count($GLOBALS['requests'])===5,'Mismatched member blocks publication');
+$GLOBALS['responses']=[['code'=>200,'body'=>'{}']];
+verify(is_wp_error(ocsp_li_member('test')),'No member ID fails closed');
+verify(ocsp_li_scope(true)==='openid profile w_member_social' && !str_contains(ocsp_li_scope(false),'w_member_social'),'Separate member and organization grants');
 $GLOBALS['responses']=[new WP_Error('timeout','private details')];
 $r=ocsp_request('https://example.org','test','POST',[],[],true);
 verify($r->get_error_code()==='uncertain'&&!str_contains($r->get_error_message(),'private details'),'Ambiguous publish does not expose transport details');
@@ -113,7 +120,6 @@ verify(ocsp_en_copy('Web development','Build your website','#WordPress','https:/
 verify(!ocsp_en_copy('Title','Опис','#SEO','https://orbicode.org/en/blog/'),'Mixed copy rejected');
 verify(!ocsp_en_copy('Title','English','#SEO','https://orbicode.org/blog/'),'Wrong locale URL rejected');
 verify(!ocsp_en_copy('Title','English','#Просування','https://orbicode.org/en/'),'Mixed tags rejected');
-require __DIR__.'/../includes/linkedin.php';
 $permissions=['elements'=>[['elements'=>[['organization'=>'urn:li:organization:987','action'=>['OrganizationContentAuthorizationAction'=>['actionType'=>'ORGANIC_SHARE_CREATE']],'status'=>['com.linkedin.organization.Approved'=>[]]]]]]];
 verify(ocsp_li_granted($permissions,'urn:li:organization:987') && !ocsp_li_granted($permissions,'urn:li:organization:999'),'Only explicitly approved organization');
 verify(!ocsp_li_granted($permissions,'urn:li:person:987'),'No personal fallback');

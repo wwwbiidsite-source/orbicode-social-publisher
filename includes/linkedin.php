@@ -18,7 +18,25 @@ function ocsp_li_granted(array $data,string $target): bool {
     return false;
 }
 
+function ocsp_li_scope(bool $personal): string {
+    return $personal?'openid profile w_member_social':'w_organization_social rw_organization_admin';
+}
+
+function ocsp_li_member(string $token) {
+    $r=ocsp_request('https://api.linkedin.com/v2/userinfo',$token);
+    if (is_wp_error($r)) return $r;
+    $sub=$r['data']['sub']??'';
+    if (!is_string($sub) || !preg_match('/^[a-zA-Z0-9_-]+$/D',$sub)) return new WP_Error('li_identity','LinkedIn не підтвердив ID профілю.');
+    return ['target'=>'urn:li:person:'.$sub,'name'=>(string)($r['data']['name']??'')];
+}
+
 function ocsp_li_check(string $token,string $target,string $version) {
+    if (str_starts_with($target,'urn:li:person:')) {
+        $member=ocsp_li_member($token);
+        if (is_wp_error($member)) return $member;
+        if ($member['target']!==$target) return new WP_Error('li_identity','Токен LinkedIn належить іншому профілю.');
+        return 'LinkedIn підтвердив особистий профіль.';
+    }
     if (!preg_match('/^urn:li:organization:[1-9]\d*$/D',$target) || !preg_match('/^\d{6}$/D',$version)) {
         return new WP_Error('li_target','Вкажіть числовий ID сторінки компанії та версію API.');
     }
@@ -29,14 +47,14 @@ function ocsp_li_check(string $token,string $target,string $version) {
     return 'LinkedIn підтвердив доступ до публікацій компанії.';
 }
 
-function ocsp_li_authorize(string $client,string $secret,string $company) {
-    if (!is_ssl() || !preg_match('/^[a-z0-9_-]+$/iD',$client) || !$secret || !preg_match('/^[1-9]\d*$/D',$company) || defined('OCSP_LI_TOKEN')) {
-        return new WP_Error('li_config','Перевірте HTTPS, Client ID, Client Secret, ID компанії та відсутність OCSP_LI_TOKEN.');
+function ocsp_li_authorize(string $client,string $secret,string $company,bool $personal=false) {
+    if (!is_ssl() || !preg_match('/^[a-z0-9_-]+$/iD',$client) || !$secret || (!$personal && !preg_match('/^[1-9]\d*$/D',$company)) || defined('OCSP_LI_TOKEN')) {
+        return new WP_Error('li_config','Перевірте HTTPS, Client ID, Client Secret, ID компанії (для сторінки) та відсутність OCSP_LI_TOKEN.');
     }
     $state=wp_generate_password(48,false,false);
-    $session=['state'=>$state,'client'=>$client,'secret'=>ocsp_seal($secret),'target'=>'urn:li:organization:'.$company];
+    $session=['state'=>$state,'client'=>$client,'secret'=>ocsp_seal($secret),'personal'=>$personal,'target'=>$personal?'':'urn:li:organization:'.$company];
     set_transient('ocsp_li_auth_'.get_current_user_id(),$session,600);
-    $params=['response_type'=>'code','client_id'=>$client,'redirect_uri'=>ocsp_li_redirect(),'state'=>$state,'scope'=>'w_organization_social rw_organization_admin'];
+    $params=['response_type'=>'code','client_id'=>$client,'redirect_uri'=>ocsp_li_redirect(),'state'=>$state,'scope'=>ocsp_li_scope($personal)];
     wp_redirect('https://www.linkedin.com/oauth/v2/authorization?'.http_build_query($params,'','&',PHP_QUERY_RFC3986));
     exit;
 }
@@ -49,8 +67,8 @@ function ocsp_li_exchange(array $auth,array $grant) {
     if (wp_remote_retrieve_response_code($r)!==200 || empty($result['access_token']) || empty($result['expires_in'])) {
         return new WP_Error('li_oauth','LinkedIn відхилив обмін токена. Перевірте дозволи й адресу перенаправлення.');
     }
-    if (!empty($result['scope']) && !in_array('w_organization_social',preg_split('/[ ,]+/',$result['scope']),true)) {
-        return new WP_Error('li_scope','Немає дозволу w_organization_social.');
+    if (isset($result['scope']) && array_diff(explode(' ',ocsp_li_scope(!empty($auth['personal']))),preg_split('/[ ,]+/',(string)$result['scope']))) {
+        return new WP_Error('li_scope','LinkedIn не надав усіх запитаних дозволів.');
     }
     return $result;
 }
@@ -59,7 +77,7 @@ function ocsp_li_store(array $auth,array $result,array $s): array {
     $s['li_token']=ocsp_seal($result['access_token']);
     $s['li_expiry']=time()+absint($result['expires_in']);
     $s['li_id']=$auth['target'];
-    $s['li_name']=$auth['target'];
+    $s['li_name']=$auth['name']??$auth['target'];
     if (!empty($result['refresh_token'])) $auth['refresh']=ocsp_seal($result['refresh_token']);
     unset($auth['state']);
     $s['li_auth']=!empty($auth['refresh'])?$auth:[];
@@ -93,12 +111,20 @@ function ocsp_li_callback(): void {
     $code=sanitize_text_field(wp_unslash($_GET['code']??''));
     $result=$code?ocsp_li_exchange($auth,['grant_type'=>'authorization_code','code'=>$code,'redirect_uri'=>ocsp_li_redirect()]):new WP_Error('cancel','Вхід скасовано.');
     if (!is_wp_error($result)) {
-        $verified=ocsp_li_check($result['access_token'],$auth['target'],ocsp_settings()['linkedin_version']);
+        if (!empty($auth['personal'])) {
+            $verified=ocsp_li_member($result['access_token']);
+            if (!is_wp_error($verified)) {
+                $auth['target']=$verified['target'];
+                $auth['name']=sanitize_text_field($verified['name']) ?: $auth['target'];
+            }
+        } else {
+            $verified=ocsp_li_check($result['access_token'],$auth['target'],ocsp_settings()['linkedin_version']);
+        }
         $result=is_wp_error($verified)?$verified:ocsp_lock(function() use($auth,$result) {
             $s=ocsp_settings();
             if ($s['li_id']!==$auth['target']) $s['li_on']=0;
             ocsp_li_store($auth,$result,$s);
-            return 'Доступ LinkedIn підтверджено. Перевірте ID компанії й увімкніть LinkedIn для запуску.';
+            return 'Доступ LinkedIn підтверджено. Перевірте отримувача й увімкніть LinkedIn для запуску.';
         });
     }
     set_transient('ocsp_notice_'.get_current_user_id(),is_wp_error($result)?$result->get_error_message():$result,90);

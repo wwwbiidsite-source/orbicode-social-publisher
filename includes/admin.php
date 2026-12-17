@@ -54,7 +54,7 @@ function ocsp_admin(): void {
         }
     }
     if (in_array($page,['ocsp','ocsp-settings'],true) && !empty($s['li_expiry'])) {
-        echo '<p>'.esc_html('Доступ LinkedIn до '.wp_date('d.m.Y H:i',$s['li_expiry'])).'</p>';
+        echo '<p>'.esc_html('LinkedIn · '.($s['li_name']??$s['li_id']).' · доступ до '.wp_date('d.m.Y H:i',$s['li_expiry'])).'</p>';
         if ($s['li_expiry']<time()+7*DAY_IN_SECONDS) echo '<p><strong>Перевірте поновлення доступу LinkedIn.</strong></p>';
     }
     if ($page==='ocsp-settings') {
@@ -84,11 +84,12 @@ function ocsp_admin(): void {
         ocsp_field('user_token','Meta User Access Token','','password');
         ocsp_check_field('include_ig','Також підключити прив’язаний Instagram',true);
         ocsp_button('Отримати та зберегти Page Token');
-        echo '<hr><details><summary><strong>LinkedIn · підключити сторінку компанії</strong></summary>';
+        echo '<hr><details><summary><strong>LinkedIn · підключити профіль або сторінку</strong></summary>';
         echo '<p>У LinkedIn Developers додайте адресу повернення <code>'.esc_html(ocsp_li_redirect()).'</code></p>';
-        echo '<p>Потрібні дозволи w_organization_social і rw_organization_admin. Після входу перевірте організацію та увімкніть мережу нижче.</p>';
+        echo '<p>Для профілю потрібні Share on LinkedIn та Sign In with LinkedIn using OpenID Connect. Для сторінки потрібні w_organization_social і rw_organization_admin. Після входу перевірте отримувача й увімкніть мережу нижче.</p>';
         ocsp_form('li_authorize',$page);
-        ocsp_field('company','Числовий ID сторінки OrbiCode');
+        ocsp_check_field('personal','Публікувати в особистому профілі LinkedIn',str_starts_with($s['li_id'],'urn:li:person:'));
+        ocsp_field('company','Числовий ID компанії (лише для сторінки)');
         ocsp_field('client','Client ID');
         ocsp_field('secret','Client Secret','','password');
         ocsp_button('Підключити через LinkedIn');
@@ -222,7 +223,7 @@ function ocsp_admin_action(): void {
     $input=static fn($k)=>sanitize_text_field(wp_unslash($_POST[$k]??''));
     $message='Збережено.';
     if ($task==='li_authorize') {
-        $r=ocsp_li_authorize($input('client'),$input('secret'),$input('company'));
+        $r=ocsp_li_authorize($input('client'),$input('secret'),$input('company'),$input('personal')==='1');
         $message=$r->get_error_message();
     } elseif ($task==='preview_cover' && $id && current_user_can('edit_post',$id) && in_array($page,['ocsp-blog','ocsp-services'],true)) {
         $payload=ocsp_payload($page==='ocsp-blog'?'blog':'service',$id,'ig',ocsp_settings());

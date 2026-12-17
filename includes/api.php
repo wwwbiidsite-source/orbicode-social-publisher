@@ -88,6 +88,10 @@ function ocsp_publish(string $n,array $p,array $s) {
         return $r['data']['id']??new WP_Error('uncertain','Instagram не повернув ID поста. Перевірте акаунт.');
     }
     if ($n!=='li'||!preg_match('/^urn:li:(person|organization):[A-Za-z0-9_-]+$/D',$id)||!preg_match('/^\d{6}$/D',$s['linkedin_version'])) return new WP_Error('id','Некоректний LinkedIn URN або версія API.');
+    if (str_starts_with($id,'urn:li:person:')) {
+        $verified=ocsp_li_check($token,$id,$s['linkedin_version']);
+        if (is_wp_error($verified)) return $verified;
+    }
     $headers=['LinkedIn-Version'=>$s['linkedin_version'],'X-Restli-Protocol-Version'=>'2.0.0','Content-Type'=>'application/json'];
     $article=['source'=>$p['url'],'title'=>ocsp_cut($p['title'],200),'description'=>ocsp_cut($p['description'],256)];
     if ($p['image']) {

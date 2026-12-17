@@ -1,6 +1,6 @@
 # OrbiCode Social Publisher
 
-Версія 0.3.0. WordPress 6.2+, PHP 8.1+, OpenSSL, GD з JPEG, PNG і FreeType, Polylang, MySQL/MariaDB з GET_LOCK. Плагін призначений для orbicode.org.
+Версія 0.3.1. WordPress 6.2+, PHP 8.1+, OpenSSL, GD з JPEG, PNG і FreeType, Polylang, MySQL/MariaDB з GET_LOCK. Плагін призначений для orbicode.org.
 
 ## Підключення
 
@@ -22,7 +22,9 @@ Facebook та Instagram беруть записи uk за Polylang, заголо
 
 ## LinkedIn
 
-У [LinkedIn Developers](https://www.linkedin.com/developers/apps) потрібні підтверджена сторінка компанії, Community Management API, w_organization_social та rw_organization_admin для перевірки ORGANIC_SHARE_CREATE. Додайте адресу повернення з розділу «Налаштування», введіть числовий ID компанії, Client ID та Client Secret, виконайте вхід. Звірте URN перед увімкненням. OAuth не перемикається на особистий профіль. Окремий ручний режим із власним токеном лишається доступним.
+Для особистого профілю в [LinkedIn Developers](https://www.linkedin.com/developers/apps) підключіть Share on LinkedIn та Sign In with LinkedIn using OpenID Connect. Виберіть особистий профіль у налаштуваннях OAuth і залиште ID компанії порожнім. Потрібні openid, profile та w_member_social. Перед кожною публікацією плагін звіряє ID профілю через UserInfo.
+
+Для публікації від імені організації потрібні підтверджена сторінка компанії, Community Management API, w_organization_social та rw_organization_admin для перевірки ORGANIC_SHARE_CREATE. Додайте адресу повернення з розділу «Налаштування», введіть числовий ID компанії, Client ID та Client Secret, виконайте вхід. Звірте URN перед увімкненням. Автоматичного переходу зі сторінки на особистий профіль немає. Окремий ручний режим із власним токеном лишається доступним.
 
 Поновлення за добу до завершення строку можливе, якщо LinkedIn видав refresh token. Інакше потрібна повторна авторизація. Під час відключення видаліть збережений токен. У «Послугах» заповніть відсутні поля EN із наявних перекладів Polylang. Використовуються англійські уривки та хештеги з назв. Немає автоматичного перекладу. Записи без придатного тексту en або адреси /en/ пропускаються. LinkedIn використовує оригінальний матеріал без українського напису.
 
