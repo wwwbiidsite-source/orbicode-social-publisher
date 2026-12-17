@@ -47,7 +47,7 @@ function ocsp_token(string $network, array $s): string {
 }
 function ocsp_networks(): array { return ['fb'=>'Facebook','ig'=>'Instagram','li'=>'LinkedIn']; }
 function ocsp_lang(string $network): string { return $network === 'li' ? 'en' : 'uk'; }
-function ocsp_ready(string $n, array $s): bool { return !empty($s[$n.'_on']) && get_option('ocsp_invalid_'.$n)!==ocsp_target($n,$s) && !empty($s[$n.'_id']) && ocsp_token($n,$s) !== ''; }
+function ocsp_ready(string $n, array $s): bool { return ($n!=='li' || ($s['li_expiry']??PHP_INT_MAX)>time()) && !empty($s[$n.'_on']) && get_option('ocsp_invalid_'.$n)!==ocsp_target($n,$s) && !empty($s[$n.'_id']) && ocsp_token($n,$s) !== ''; }
 function ocsp_target(string $n, array $s): string { return hash('sha256', $n.'|'.$s[$n.'_id']); }
 function ocsp_schedules(array $s): array {
     $s['ocsp_minute']=['interval'=>60,'display'=>'OrbiCode: 1 хвилина'];
@@ -101,6 +101,7 @@ function ocsp_dispatch(): void {
         update_option('ocsp_heartbeat',time(),false);
         $s=ocsp_settings();
         if (empty($s['active']) || !function_exists('pll_get_post_language')) return;
+        $s=ocsp_li_renew($s);
         $nets=array_filter(array_keys(ocsp_networks()),static fn($n)=>ocsp_ready($n,$s));
         if (!$nets) return;
         $now=time();
@@ -162,6 +163,30 @@ function ocsp_uk_copy(string $title,string $text): bool {
     }
     return true;
 }
+function ocsp_en_copy(string $title,string $description,string $tags,string $url): bool {
+    return preg_match('/[A-Za-z]/',$title) && preg_match('/[A-Za-z]/',$description)
+        && !preg_match('/\p{Cyrillic}/u',$title.$description.$tags)
+        && str_starts_with($url,'https://orbicode.org/en/');
+}
+
+function ocsp_import_english(): int {
+    $services=ocsp_services();
+    $count=0;
+    if (!function_exists('pll_get_post')) return 0;
+    foreach ($services as $source=>&$service) {
+        $id=(int)pll_get_post($source,'en');
+        if (!$id || get_post_status($id)!=='publish' || !ocsp_is_language($id,'en') || !current_user_can('edit_post',$source)) continue;
+        $title=ocsp_text(get_the_title($id));
+        $copy=ocsp_text(get_post_field('post_excerpt',$id));
+        if (!ocsp_en_copy($title,$copy,'',get_permalink($id))) continue;
+        if (empty($service['en_description'])) $service['en_description']=$copy;
+        if (empty($service['en_tags'])) $service['en_tags']=ocsp_hashtags([$title,'OrbiCode']);
+        $count++;
+    }
+    unset($service);
+    update_option('ocsp_services',$services,false);
+    return $count;
+}
 function ocsp_payload(string $kind,int $source,string $n,array $s) {
     $id=$source; $service=[]; $lang=ocsp_lang($n);
     if ($kind==='service') {
@@ -181,12 +206,14 @@ function ocsp_payload(string $kind,int $source,string $n,array $s) {
         $image=(int)get_post_thumbnail_id($id);
     } else {
         $description=trim((string)($service[$lang.'_description']??''));
-        if ($description==='') return new WP_Error('description','Не задано опис послуги потрібною мовою.');
+        if ($description==='') return new WP_Error($lang==='en'?'source':'description','Не задано опис послуги потрібною мовою.');
         $tags=ocsp_manual_tags((string)($service[$lang.'_tags']??''));
         $image=(int)($service['image']??0);
     }
     $url=add_query_arg(['utm_source'=>['fb'=>'facebook','ig'=>'instagram','li'=>'linkedin'][$n],'utm_medium'=>'social','utm_campaign'=>$kind==='blog'?'blog':'services'],get_permalink($id));
     if ($n==='ig') $url=get_permalink($id);
+    if ($n==='li' && !ocsp_en_copy(ocsp_text(get_the_title($id)),$description,$tags,$url)) return new WP_Error('source','Перевірте англомовну версію матеріалу.');
+    if ($n!=='li' && !$image && empty($s['fallback'])) return new WP_Error('image','Додайте головне або резервне зображення.');
     if ($n!=='li' && !ocsp_uk_copy(ocsp_text(get_the_title($id)),$description)) return new WP_Error('language','Перевірте українську версію матеріалу.');
     return ['title'=>ocsp_text(get_the_title($id)),'description'=>$description,'tags'=>$tags,'url'=>$url,'image'=>$image ?: (int)$s['fallback']];
 }
@@ -249,7 +276,16 @@ function ocsp_blog_query(string $n,array $s): array {
     return ['post_type'=>'post','post_status'=>'publish','has_password'=>false,'lang'=>ocsp_lang($n),'suppress_filters'=>false,'fields'=>'ids','numberposts'=>1,'orderby'=>['date'=>'ASC','ID'=>'ASC'],'post__not_in'=>array_map('intval',$excluded),'meta_query'=>[['key'=>'_ocsp_excluded','compare'=>'NOT EXISTS']]];
 }
 function ocsp_next_blog(string $n,array $s): int {
-    $ids=get_posts(ocsp_blog_query($n,$s));
+    $args=ocsp_blog_query($n,$s);
+    if ($n==='li') {
+        $args['numberposts']=25;
+        for ($args['offset']=0;;$args['offset']+=25) {
+            $batch=get_posts($args);
+            foreach ($batch as $id) if (!is_wp_error(ocsp_payload('blog',$id,$n,$s))) return (int)$id;
+            if (count($batch)<25) return 0;
+        }
+    }
+    $ids=get_posts($args);
     return (int)($ids[0]??0);
 }
 function ocsp_run(string $kind,bool $manual=false,int $source=0,string $network='') {

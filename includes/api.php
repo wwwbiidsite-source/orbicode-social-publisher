@@ -14,7 +14,7 @@ function ocsp_request(string $url,string $token,string $method='GET',$body=null,
         $msg='API HTTP '.$code.($sub?' / code '.$sub:'').($subcode?' / subcode '.$subcode:'').'. ';
         $msg.=$sub===190?'Недійсний або прострочений токен Meta. Підключіть сторінку заново.':'Перевірте токен, дозволи та параметри.';
         if ($publishes && ($code>=500 || $code===408 || ($code>=200&&$code<300))) return new WP_Error('uncertain',$msg.' Перевірте соцмережу перед повтором.');
-        if ($sub===190) return new WP_Error('expired',$msg);
+        if ($sub===190 || $code===401) return new WP_Error('expired',$msg);
         if ($code===429 || ($code===400 && (in_array($sub,[4,17,32,613],true) || !empty($json['error']['is_transient'])))) {
             return new WP_Error('temporary','Тимчасова відмова API або ліміт запитів. HTTP '.$code.' / code '.$sub);
         }
@@ -60,7 +60,7 @@ function ocsp_publish(string $n,array $p,array $s) {
     if ($n==='fb') {
         $identity=ocsp_meta_page_identity($s,$token,$id);
         if(is_wp_error($identity)) return $identity;
-        if ($p['image']) { $img=ocsp_image($p['image']); if(is_wp_error($img)) return $img;
+        if ($p['image']) { $img=ocsp_cover($p); if(is_wp_error($img)) return $img;
             $r=ocsp_graph($s,$id.'/photos',$token,'POST',['url'=>$img['url'],'caption'=>$caption,'published'=>'true'],true);
         } else $r=ocsp_graph($s,$id.'/feed',$token,'POST',['message'=>$caption,'link'=>$p['url']],true);
         if (is_wp_error($r)) return $r;
@@ -69,7 +69,7 @@ function ocsp_publish(string $n,array $p,array $s) {
     if ($n==='ig') {
         $check=ocsp_ig_identity($s,$token,$id);
         if (is_wp_error($check)) return $check;
-        $img=ocsp_image($p['image']); if(is_wp_error($img)) return $img;
+        $img=ocsp_cover($p); if(is_wp_error($img)) return $img;
         $r=ocsp_graph($s,$id.'/media',$token,'POST',['image_url'=>$img['url'],'caption'=>$caption]);
         if (is_wp_error($r)) return $r;
         $container=(string)($r['data']['id']??''); if(!ctype_digit($container)) return new WP_Error('container','Instagram не повернув ID контейнера.');
@@ -110,10 +110,7 @@ function ocsp_publish(string $n,array $p,array $s) {
 function ocsp_check(string $n,array $s) {
     if(!ocsp_ready($n,$s)) return new WP_Error('connection','Заповніть ID, токен та увімкніть мережу.');
     $id=$s[$n.'_id']; $token=ocsp_token($n,$s);
-    if($n==='li') {
-        if(!preg_match('/^urn:li:(person|organization):[A-Za-z0-9_-]+$/D',$id)) return new WP_Error('id','Некоректний URN.');
-        return new WP_Error('check','LinkedIn: дозвіл запису перевіряється реальною ручною публікацією.');
-    }
+    if ($n==='li') return ocsp_li_check($token,$id,$s['linkedin_version']);
     if($n==='fb') {
         $r=ocsp_meta_page_identity($s,$token,$id);
         return is_wp_error($r)?$r:'Facebook-сторінку підтверджено: '.($r['name']??$id).'. Дозвіл публікації потребує ручного тесту.';
